@@ -33,9 +33,16 @@ internal static partial class Program
         try
         {
             File.WriteAllText(Path.Combine(dir, "DNS_spawnsystem.reference.yml"), day);
+            File.WriteAllText(Path.Combine(dir, "DNS_spawnintervals.yml"), "Meadows: 0.5");
             Import("Gjall");
             Check(!File.Exists(ledger) && !File.Exists(imported), "reference alone cannot preempt initial full-table generation");
+            const string off = "# deliberate empty replacement\n[] # keep empty\n";
+            File.WriteAllText(manual, off);
+            Check(Import("Gjall") == null && !File.Exists(primary) && !File.Exists(imported) && File.ReadAllText(manual) == off,
+                "supplemental-only explicit empty list is authoritative and must not trigger import");
             File.WriteAllText(primary, "[]\n");
+            Check(Import("Gjall") == null && !File.Exists(imported) && File.ReadAllText(primary) == "[]\n",
+                "multiple explicitly empty files are not a request to restore every missing prefab");
             File.WriteAllText(manual, "- prefab: wYvErN\n  enabled: false\n");
             Import("Gjall", "Wyvern", "ModdedDragon");
             string first = File.ReadAllText(imported);
@@ -68,6 +75,7 @@ internal static partial class Program
             Check(Import("Gjall") == null && File.ReadAllText(imported) == restored,
                 "removing an upstream mod does not delete its existing YAML rules");
 
+            File.WriteAllText(manual, modded);
             File.WriteAllText(imported, header);
             Import("Gjall");
             Check(File.ReadAllText(imported).Contains(gjall), "bare generated header without a newline can accept new rows");
@@ -99,7 +107,7 @@ internal static partial class Program
             Reject(() => Import("Moth"), "a mid-import manual claim wins over a pending addition");
             Check(File.ReadAllText(alternate) == updated, "concurrent user edit leaves destination untouched");
             File.WriteAllText(manual, "[]\n");
-            const string foreign = "# user-owned file with the reserved name\n[]\n";
+            const string foreign = "# user-owned file with the reserved name\n" + modded;
             File.WriteAllText(alternate, foreign);
             Reject(() => Import("Moth"), "unmarked file at reserved destination is protected");
             Check(File.ReadAllText(alternate) == foreign && File.ReadAllText(ledger) == "obsolete test-build history\n",

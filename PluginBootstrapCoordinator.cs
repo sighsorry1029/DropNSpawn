@@ -131,7 +131,7 @@ internal sealed class PluginBootstrapCoordinator
             "99 - Domains",
             "Auto-import missing SpawnSystem prefabs",
             DropNSpawnPlugin.Toggle.On,
-            "On the host/server, import all original normal world spawn rules for each vanilla or modded prefab missing from every active SpawnSystem YAML, starting on the first load. Any row for that prefab, even enabled: false, prevents import. Deleting or commenting out its last row lets it return. Off keeps omissions intentional and does not remove previously imported rows. Requires Enable SpawnSystem Overrides.",
+            "On the host/server, import original world spawn rules for prefabs missing from all active SpawnSystem YAML. A row with enabled: false prevents import. Removing a prefab's last row lets it return, except when the entire table is explicitly empty ([]). Off does not remove previously imported rows. Requires Enable SpawnSystem Overrides.",
             synchronizedSetting: true,
             configManagerOrder: 290);
         PluginBoundSettings.EnableEventOverrides = _host.BindConfigEntry(

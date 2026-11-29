@@ -247,6 +247,8 @@ internal static partial class SpawnSystemManager
     private static string _lastAppliedBuildTargetSignature = "";
     private static HashSet<string>? _capturedStrictValidationWarnings;
     private static bool _forceApplyAfterSyncedCommit;
+    private static bool _waitingForPrimaryOverride;
+    private static string? _primaryWriteError;
     private static int _cachedGameDataSignatureFrame = -1;
     private static int _cachedGameDataSignatureValue;
     private static readonly List<string> _cachedConfiguredSpawnSystemResolutionKeys = new();
@@ -331,6 +333,7 @@ internal static partial class SpawnSystemManager
                 beforeResetLoadState: ResetLoadedConfigurationState,
                 afterResetLoadState: () =>
                 {
+                    _waitingForPrimaryOverride = false;
                     RuntimeState.ConfigurationSignature = "";
                     _lastFailedConfigurationPayload = "";
                     _lastCommittedAuthorityEpoch = null;
@@ -538,7 +541,6 @@ internal static partial class SpawnSystemManager
     private static void HandleSourceOfTruthGameDataReady()
     {
         EnsureSpawnIntervalsFileExists();
-        EnsurePrimaryOverrideConfigurationFileExists();
         LoadConfiguration();
         EnsureReferenceArtifactsUpToDate();
     }
@@ -600,36 +602,76 @@ internal static partial class SpawnSystemManager
         }
     }
 
-    private static bool EnsurePrimaryOverrideConfigurationFileExists()
+    private static IEnumerable<SpawnSystem.SpawnData>? GetOriginalSpawnRowsForYaml()
     {
-        if (DomainConfigurationFileSupport.HasAnyOverrideConfigurationFile(
-                "spawnsystem",
-                PrimaryOverrideConfigurationPathYml,
-                PrimaryOverrideConfigurationPathYaml))
-        {
-            return false;
-        }
+        // Attached live instances may already contain a DNS replacement from a previous reload.
+        if (!DropNSpawnPlugin.IsRuntimeServer() || ZNetScene.instance == null || ObjectDB.instance == null ||
+            !BiomeResolutionSupport.IsExpandWorldDataReadyOrUnavailable()) return null;
+        return TryEnumerateReferenceSpawnData(GetZoneCtrlPrefabSpawnSystem()?.m_spawnLists, out var rows) ? rows : null;
+    }
 
-        SpawnSystemSnapshot? snapshot = GetTemplateSnapshot();
-        if (snapshot == null || snapshot.Entries.Count == 0)
-        {
-            return false;
-        }
+    private static void TryCreatePrimaryOverride()
+    {
+        var source = GetOriginalSpawnRowsForYaml();
+        if (source == null) return;
+        var entries = source.Select(ConvertToReferenceEntry).Where(entry => !string.IsNullOrWhiteSpace(entry.Prefab)).ToList();
+        if (entries.Count == 0) return; // Never create [] on behalf of the user.
 
-        GeneratedArtifactWriter.WriteTextAlways(
-            PrimaryOverrideConfigurationPathYml,
-            BuildCompressedPrimaryOverrideConfigurationDocument(snapshot),
-            $"Created spawnsystem override configuration at {PrimaryOverrideConfigurationPathYml}.");
-        return true;
+        string path = PrimaryOverrideConfigurationPathYml;
+        string content = BuildCompressedPrimaryOverrideConfigurationDocument(entries);
+        if (EnumerateOverrideConfigurationPaths().Any()) return;
+        try
+        {
+            Directory.CreateDirectory(DropNSpawnPlugin.YamlConfigDirectoryPath);
+            WriteSpawnYamlAtomically(path, null, content);
+            DropNSpawnPlugin.DropNSpawnLogger.LogInfo($"Created spawnsystem override configuration at {path}.");
+        }
+        catch (IOException) when (File.Exists(path)) { } // A concurrent user file wins; read it below.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (_primaryWriteError != ex.Message)
+                DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Could not create {path}; no new spawn override was applied. Check write access and reload: {ex.Message}");
+            _primaryWriteError = ex.Message;
+        }
     }
 
     private static void LoadConfiguration()
     {
         if (DropNSpawnPlugin.IsSourceOfTruth)
         {
-            TryImportUnconfiguredSpawnPrefabs();
-            ConfigurationRuntime.ReloadSourceOfTruth(
-                EnumerateOverrideConfigurationPaths().Concat(EnumerateSpawnIntervalsPaths()).ToList());
+            var paths = EnumerateOverrideConfigurationPaths().ToList();
+            if (paths.Count == 0)
+            {
+                TryCreatePrimaryOverride();
+                paths = EnumerateOverrideConfigurationPaths().ToList();
+            }
+            else if (TryImportUnconfiguredSpawnPrefabs())
+            {
+                paths = EnumerateOverrideConfigurationPaths().ToList();
+            }
+            if (paths.Count == 0)
+            {
+                // No table yet is not an intentional empty table. In particular, an intervals
+                // document alone must never create, publish or attach an empty replacement.
+                if (_primaryWriteError != null && RuntimeState.ConfigurationReady &&
+                    _lastAppliedGameDataSignature is int applied && applied != 0 && applied == ComputeGameDataSignature())
+                {
+                    // Failed hot regeneration: keep both peers on the same last accepted rules until retry.
+                    _waitingForPrimaryOverride = true;
+                    return;
+                }
+                if (!_waitingForPrimaryOverride || RuntimeState.ConfigurationReady)
+                {
+                    ResetLoadedConfigurationState();
+                    ConfigurationRuntime.ResetLoadState();
+                    _waitingForPrimaryOverride = true;
+                }
+                return;
+            }
+            _primaryWriteError = null;
+            _waitingForPrimaryOverride = false;
+            paths.AddRange(EnumerateSpawnIntervalsPaths());
+            ConfigurationRuntime.ReloadSourceOfTruth(paths);
             return;
         }
 
@@ -1116,10 +1158,6 @@ internal static partial class SpawnSystemManager
             return;
         }
 
-        if (DropNSpawnPlugin.IsSourceOfTruth)
-        {
-            EnsurePrimaryOverrideConfigurationFileExists();
-        }
         bool sameGameData = _lastAppliedGameDataSignature == gameDataSignature;
         if (!domainEnabled && sameGameData && _lastAppliedDomainEnabled == false)
         {

@@ -247,22 +247,6 @@ internal static partial class SpawnSystemManager
         return mergedEntries;
     }
 
-    private static List<SpawnSystemConfigurationEntry> BuildTemplateReferenceEntries(SpawnSystemSnapshot snapshot)
-    {
-        List<SpawnSystemConfigurationEntry> entries = new();
-        foreach (PrefabOwnerSection<SpawnSystemEntrySnapshot> section in BuildBiomeOrderedSnapshotSections(snapshot))
-        {
-            foreach (SpawnSystemEntrySnapshot entrySnapshot in section.Entries)
-            {
-                SpawnSystemConfigurationEntry entry = ConvertToReferenceEntry(entrySnapshot);
-                entry.ReferenceOwnerName = section.OwnerName;
-                entries.Add(entry);
-            }
-        }
-
-        return entries;
-    }
-
     private static List<SpawnSystemConfigurationEntry> BuildTemplateFullScaffoldEntries(SpawnSystemSnapshot snapshot)
     {
         List<SpawnSystemConfigurationEntry> entries = new();

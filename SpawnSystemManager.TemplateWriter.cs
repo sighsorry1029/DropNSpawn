@@ -78,15 +78,15 @@ internal static partial class SpawnSystemManager
         return wroteAny ? builder.ToString() : "[]" + Environment.NewLine;
     }
 
-    private static string BuildCompressedPrimaryOverrideConfigurationDocument(SpawnSystemSnapshot snapshot)
+    private static string BuildCompressedPrimaryOverrideConfigurationDocument(List<SpawnSystemConfigurationEntry> entries)
     {
         StringBuilder builder = new();
 
         AppendTemplateComment(builder, $"This file is auto-loaded from {Path.GetFileName(PrimaryOverrideConfigurationPathYml)} or {Path.GetFileName(PrimaryOverrideConfigurationPathYaml)}, plus any {PluginSettingsFacade.GetYamlDomainSupplementalPrefix("spawnsystem")}*.yml/.yaml files.");
         AppendTemplateComment(builder, "Loaded files are concatenated in filename order after the primary file.");
-        AppendTemplateComment(builder, "This auto-created override is seeded from the current live SpawnSystem snapshot only and does not merge external CreatureManager/Jotunn reference projections.");
+        AppendTemplateComment(builder, "Seeded from the original normal world spawn table, not live zone overrides or external reference projections.");
         AppendTemplateComment(builder, $"Use dns:reference spawnsystem when you want to export {PluginSettingsFacade.GetYamlDomainFilePrefix("spawnsystem")}.reference.yml for a compact reference snapshot, or {PluginSettingsFacade.GetYamlDomainFilePrefix("spawnsystem")}.full.yml for exhaustive field examples.");
-        AppendTemplateComment(builder, "Active SpawnSystem files together replace the normal world spawn table. With auto-import On, missing prefabs regain their original rules; keep an enabled: false row to exclude one.");
+        AppendTemplateComment(builder, "Active SpawnSystem files together replace the normal world spawn table. Use [] with no other rows to disable normal spawns, even with auto-import On. In a populated table, keep an enabled: false row to exclude one prefab.");
         AppendTemplateComment(builder, "requiredGlobalKey also supports 'key 10' to require at least that numeric value and consume it after each successful spawn.");
         foreach (string line in GetSpawnSystemShorthandFieldExampleLines())
         {
@@ -98,7 +98,6 @@ internal static partial class SpawnSystemManager
         builder.AppendLine();
 
         bool wroteSection = false;
-        List<SpawnSystemConfigurationEntry> entries = BuildTemplateReferenceEntries(snapshot);
         foreach (PrefabOwnerSection<SpawnSystemConfigurationEntry> section in BuildBiomeOrderedReferenceSections(entries))
         {
             if (section.Entries.Count == 0)
@@ -120,6 +119,6 @@ internal static partial class SpawnSystemManager
             wroteSection = true;
         }
 
-        return wroteSection ? builder.ToString() : "[]" + Environment.NewLine;
+        return builder.ToString();
     }
 }

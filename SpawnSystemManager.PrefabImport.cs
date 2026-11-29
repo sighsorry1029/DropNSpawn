@@ -13,32 +13,32 @@ internal static partial class SpawnSystemManager
     private const string ImportHeader = "# DropNSpawn: automatically imported normal world spawn rules.";
     private static readonly StringComparer ImportNameComparer = StringComparer.OrdinalIgnoreCase;
 
-    private static void TryImportUnconfiguredSpawnPrefabs()
+    private static bool TryImportUnconfiguredSpawnPrefabs()
     {
         if (PluginBoundSettings.AutoImportUnconfiguredSpawnPrefabs?.Value != DropNSpawnPlugin.Toggle.On ||
-            !ShouldApplyLocally() || !DropNSpawnPlugin.IsRuntimeServer() ||
-            ZNetScene.instance == null || ObjectDB.instance == null) return;
+            !ShouldApplyLocally()) return false;
         try
         {
+            var source = GetOriginalSpawnRowsForYaml();
+            if (source == null) return false;
             if (DropNSpawnPlugin.Instance?.ReloadCoordinator is { IsConfigEntryReloadSuppressed: true } reload)
             {
                 reload.QueueRuleReload(DropNSpawnPlugin.ReloadDomain.SpawnSystem);
-                return; // Do not write files against a partially reloaded cfg.
+                return false; // Do not write files against a partially reloaded cfg.
             }
-            if (!BiomeResolutionSupport.IsExpandWorldDataReadyOrUnavailable()) return;
-            // Never inspect an attached zone, an external reference projection, or interval-materialized children.
-            var lists = GetZoneCtrlPrefabSpawnSystem()?.m_spawnLists;
-            if (lists == null || !TryEnumerateReferenceSpawnData(lists, out var source)) return;
-            var rows = source!.Where(row => row.m_prefab != null)
+            var rows = source.Where(row => row.m_prefab != null)
                 .ToLookup(row => row.m_prefab.name, ImportNameComparer);
             string? message = ReconcilePrefabImport(DropNSpawnPlugin.YamlConfigDirectoryPath, EnumerateOverrideConfigurationPaths,
                 rows.Select(group => group.Key), name => RenderImportGroup(name, rows[name]));
-            if (message != null) DropNSpawnPlugin.DropNSpawnLogger.LogInfo(message);
+            if (message == null) return false;
+            DropNSpawnPlugin.DropNSpawnLogger.LogInfo(message);
+            return true;
         }
         catch (Exception ex)
         {
             // A failed import must not block ordinary domain loading.
             DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Spawn prefab import deferred: {ex.Message}");
+            return false;
         }
     }
 
@@ -94,6 +94,7 @@ internal static partial class SpawnSystemManager
         if (paths.Length == 0) return null; // Do not let a supplemental file preempt initial full-table generation.
         var inputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var prefabKey = new YamlScalarNode("prefab");
+        bool explicitEmpty = false, hasRows = false;
         foreach (string path in paths)
         {
             string yaml = File.ReadAllText(path);
@@ -102,11 +103,14 @@ internal static partial class SpawnSystemManager
             // of nested spawn definitions a second time just to find that every prefab is claimed.
             var rows = ReadSpawnSequence(yaml, requireSingleDocument: true);
             if (rows == null) continue;
+            if (rows.Children.Count == 0) explicitEmpty = true;
+            else hasRows = true;
             foreach (var row in rows.Children.OfType<YamlMappingNode>())
                 if (row.Children.TryGetValue(prefabKey, out var node) && node is YamlScalarNode scalar && scalar.Value != null)
                     missing.Remove(scalar.Value.Trim());
             if (missing.Count == 0) return null;
         }
+        if (explicitEmpty && !hasRows) return null; // The merged override deliberately disables normal spawns.
 
         string imported = Path.Combine(directory, PluginSettingsFacade.GetYamlDomainSupplementalPrefix("spawnsystem") + "imported.yml");
         string alternate = Path.ChangeExtension(imported, ".yaml");
@@ -157,7 +161,7 @@ internal static partial class SpawnSystemManager
         if (!new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase).SetEquals(activePaths()) ||
             inputs.Any(input => ReadImportText(input.Key) != input.Value))
             throw new IOException("Spawn override files changed during import; retry on reload.");
-        WriteImportText(imported, previous, output);
+        WriteSpawnYamlAtomically(imported, previous, output);
         return $"Imported normal spawn rules for {importedCount} unconfigured prefab(s) into {imported}.";
     }
 
@@ -175,7 +179,7 @@ internal static partial class SpawnSystemManager
         catch (FileNotFoundException) { return null; }
     }
 
-    private static void WriteImportText(string path, string? previous, string text)
+    private static void WriteSpawnYamlAtomically(string path, string? previous, string text)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

@@ -38,6 +38,12 @@ namespace DropNSpawn.Tests
         private static bool ValidationKey(ref string __result) { __result = "interval-fixture:" + ready; return false; }
         private static bool Compile(ref bool __result) { __result = true; return false; }
         private static UnityEngine.GameObject importPrefab;
+        private static IEnumerable<SpawnSystem.SpawnData> seedSource;
+        private static Action onSeedRead;
+        private static int publications;
+        private static bool SeedSource(ref IEnumerable<SpawnSystem.SpawnData> __result) { onSeedRead?.Invoke(); __result = seedSource; return false; }
+        private static bool CountPublish() { publications++; return false; }
+        private static bool OwnerName(ref string __result) { __result = "Valheim"; return false; }
         private static bool ImportLookup(ref UnityEngine.GameObject __result) { __result = importPrefab; return false; }
         private static string ImportName(UnityEngine.Object obj) => "ImportFixture";
         private static bool ImportEqual(UnityEngine.Object a, UnityEngine.Object b) => ReferenceEquals(a, b);
@@ -78,10 +84,15 @@ namespace DropNSpawn.Tests
                 }
             var fixture = new Harmony("DropNSpawn.isolated.spawn.intervals");
             string folder = Path.Combine(Path.GetTempPath(), "dns-intervals-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(folder);
-            string rows = Path.Combine(folder, "DNS_spawnsystem.yml"), policy = Path.Combine(folder, "DNS_spawnintervals.yml");
+            string yamlDir = Directory.CreateDirectory(Path.Combine(folder, "DropNSpawn")).FullName;
+            var configPath = typeof(BepInEx.Paths).GetProperty("ConfigPath", All);
+            object previousPath = configPath.GetValue(null);
+            string rows = Path.Combine(yamlDir, "DNS_spawnsystem.yml"), policy = Path.Combine(yamlDir, "DNS_spawnintervals.yml");
+            var waiting = manager.GetField("_waitingForPrimaryOverride", All);
+            object previousWaiting = waiting.GetValue(null);
             try
             {
+                configPath.SetValue(null, folder);
                 void Patch(Type type, string method, string prefix) => fixture.Patch(type.GetMethod(method, All),
                     prefix: new HarmonyMethod(typeof(SpawnIntervalProbe), prefix));
                 // Exercise the production writer, reader, normalizer and native field comparison.
@@ -99,7 +110,7 @@ namespace DropNSpawn.Tests
                     generated.Contains("enabled: false"), "real source import preserves duplicate, day/night and disabled native rows");
                 night.m_inForest = night.m_outsideForest = false;
                 Check(Import(day, night) == null, "unsupported native forest flag pair rejects the whole prefab, not just its night row");
-                importPrefab = null;
+                night.m_inForest = night.m_outsideForest = true;
                 Patch(biomes, "IsExpandWorldDataPresent", nameof(Yes));
                 Patch(biomes, "IsExpandWorldDataReadyOrUnavailable", nameof(Ready));
                 Patch(biomes, "TryResolveExpandWorldDataBiome", nameof(Resolve));
@@ -108,7 +119,11 @@ namespace DropNSpawn.Tests
                 Patch(manager, "CanStrictlyValidateLocalConfigurationNow", nameof(SceneReady));
                 Patch(manager, "BuildStrictLocalValidationEnvironmentKey", nameof(ValidationKey));
                 Patch(manager, "ApplyEntry", nameof(Compile));
-                Patch(manager, "PublishSyncedConfigurationOrDeferLocked", nameof(Skip));
+                Patch(manager, "PublishSyncedConfigurationOrDeferLocked", nameof(CountPublish));
+                Patch(manager, "GetOriginalSpawnRowsForYaml", nameof(SeedSource));
+                Patch(mod.GetType("DropNSpawn.PrefabOwnerCatalog", true), "EnsureMappingsLoaded", nameof(Skip)); // Native asset bundles
+                Patch(mod.GetType("DropNSpawn.PrefabProvenanceRegistry", true), "EnsureMappingsLoaded", nameof(Skip));
+                Patch(mod.GetType("DropNSpawn.PrefabOwnerResolver+OwnerSnapshot", true), "GetOwnerName", nameof(OwnerName)); // No native prefab registry
                 Patch(plugin, "get_IsSourceOfTruth", nameof(Yes));
                 Patch(settings, "ShouldDisableLowTierBiomeGlobalKeySpawnSystemEntries", nameof(Yes));
                 object Reload(bool includePolicy = true) => runtime.GetType().GetMethod("ReloadSourceOfTruth", All)
@@ -116,6 +131,39 @@ namespace DropNSpawn.Tests
                 IList Entries() => (IList)Read(state, "Configuration");
                 Array Ids() => (Array)timers.GetMethod("CreateIds", All).Invoke(null, new[] { Read(state, "Configuration") });
                 object Spawn(object row) => Read(row, "SpawnSystem");
+                void Load() => manager.GetMethod("LoadConfiguration", All).Invoke(null, null);
+                // No live zone. Only substitute the native source and publication sink; run the
+                // actual disk enumeration, seed renderer/writer, loader and Awake retry.
+                ready = true;
+                publications = 0;
+                seedSource = null;
+                File.WriteAllText(policy, "{}");
+                Load();
+                Check(!File.Exists(rows) && !(bool)Read(state, "ConfigurationReady") && publications == 0,
+                    "interval file alone does not commit or publish an empty normal spawn table");
+                seedSource = new[] { day, night, day };
+                manager.GetMethod("HandleSourceOfTruthSpawnSystemAwake", All).Invoke(null, null);
+                Check(File.Exists(rows) && (bool)Read(state, "ConfigurationReady") && Entries().Count == 3 && publications == 1 &&
+                      Entries().Cast<object>().Count(r => !(bool)Read(r, "Enabled")) == 1,
+                    "first source-ready Awake seeds and commits the upstream rules including duplicates without toggling");
+                const string explicitlyEmpty = "# deliberately no spawns\n[]\n";
+                File.WriteAllText(rows, explicitlyEmpty);
+                Load();
+                Check((bool)Read(state, "ConfigurationReady") && Entries().Count == 0 && publications == 2 && File.ReadAllText(rows) == explicitlyEmpty,
+                    "an explicit empty table is committed and published, never reseeded");
+                File.Delete(rows); seedSource = null;
+                Load();
+                Check(!(bool)Read(state, "ConfigurationReady") && publications == 2, "deleting all active files returns to baseline pending seed without publishing zero");
+                string alternate = Path.ChangeExtension(rows, ".yaml");
+                onSeedRead = () => File.WriteAllText(alternate, explicitlyEmpty);
+                seedSource = new[] { day };
+                Load();
+                onSeedRead = null;
+                Check(!File.Exists(rows) && File.ReadAllText(alternate) == explicitlyEmpty && publications == 3 &&
+                      (bool)Read(state, "ConfigurationReady") && Entries().Count == 0,
+                    "manual .yaml created while seeding wins and is loaded in the same call");
+                File.Delete(alternate);
+                importPrefab = null;
                 File.WriteAllText(rows, "- prefab: Wolf\n  spawnSystem:\n    spawnInterval: 60\n    biomes: [Meadows, DeepNorth]\n    requiredGlobalKey: fixture\n");
                 File.WriteAllText(policy, "FixtureCustomBiome: 2\nMeadows: 0.5");
                 ready = false;
@@ -160,9 +208,14 @@ namespace DropNSpawn.Tests
             }
             finally
             {
+                waiting.SetValue(null, previousWaiting);
+                configPath.SetValue(null, previousPath);
+                seedSource = null;
+                onSeedRead = null;
+                importPrefab = null;
                 for (int i = restore.Count - 1; i >= 0; i--) restore[i]();
                 fixture.UnpatchSelf();
-                File.Delete(rows); File.Delete(policy); Directory.Delete(folder);
+                Directory.Delete(folder, recursive: true);
             }
             return count;
         }

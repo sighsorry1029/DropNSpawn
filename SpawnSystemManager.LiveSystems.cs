@@ -131,6 +131,7 @@ internal static partial class SpawnSystemManager
 
         FinalizeAllPendingCompiledTableRetirementsLocked();
         _liveSystemsRegistrySceneInstanceId = currentSceneInstanceId;
+        _primaryWriteError = null;
         LiveSystemsById.Clear();
         LiveSystemsSnapshot.Clear();
         _liveSystemsSnapshotDirty = true;
@@ -185,18 +186,9 @@ internal static partial class SpawnSystemManager
 
     private static bool HandleSourceOfTruthSpawnSystemAwake()
     {
-        if (_activeCompiledTable != null)
-        {
-            return false;
-        }
-
-        bool overrideCreated = EnsurePrimaryOverrideConfigurationFileExists();
-        if (overrideCreated)
-        {
-            LoadConfiguration();
-        }
-
-        return true;
+        if (!_waitingForPrimaryOverride || _primaryWriteError != null) return _activeCompiledTable == null;
+        LoadConfiguration();
+        return true; // Apply the seed (or use the baseline while waiting), even if an older table existed.
     }
 
     private static void AttachCompiledTableToAwakenedSystem(SpawnSystem system, bool queueEspRefresh)

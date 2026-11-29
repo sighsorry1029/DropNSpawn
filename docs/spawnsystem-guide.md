@@ -10,6 +10,8 @@ Active SpawnSystem YAML files together replace the main world spawn table. Once 
 
 Use `DNS_spawnsystem.reference.yml` to find source values. Both `.yml` and `.yaml` work, including supplemental files such as `DNS_spawnsystem_mistlands.yml`. Reference and full-scaffold files are not loaded as overrides.
 
+With no active SpawnSystem YAML, the host/server keeps the original normal spawns and creates `DNS_spawnsystem.yml` once the world's original spawn table is ready. An interval or reference file alone does not count. To disable all normal world spawns, put `[]` in an active file and leave no rows in any other active file. This works even with auto-import On; an empty file does not cancel rules in other files.
+
 On multiplayer servers, edit the server files and install the same DNS build on every client. Accepted changes reload live. Invalid updates retain the last accepted configuration.
 
 ### Import prefabs missing from your YAML

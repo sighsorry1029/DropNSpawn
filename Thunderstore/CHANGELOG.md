@@ -1,3 +1,8 @@
+## 1.4.13 — Restore normal world spawns on first setup
+
+- When no active SpawnSystem YAML exists, keep the original normal world spawns until the host/server can seed `DNS_spawnsystem.yml` from the world's original spawn table. A reference or biome interval file alone no longer causes DNS to accept or sync an empty override. No Off/On toggle is needed.
+- To deliberately disable normal world spawns, use an explicit `[]` with no rows in any other active SpawnSystem file. Auto-import leaves that empty table alone; populated supplemental files still contribute their rules. Existing active files are not overwritten. Update the server and clients together.
+
 ## 1.4.12 — Valheim 1.0.30, object loot stacks and world spawn imports
 
 - **Config sections have moved; old values are not migrated.** Reapply custom raid settings under `4 - Events`, disabled domain switches under `99 - Domains`, and local dungeon diagnostics under `1 - General`. Update the server and all clients together.
