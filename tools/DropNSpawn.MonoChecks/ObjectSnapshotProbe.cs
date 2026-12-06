@@ -35,7 +35,7 @@ namespace DropNSpawn.Tests
         private static object snapshots;
         private static ZNetScene scene;
         private static ObjectDB database;
-        private static int checks, completed, frame;
+        private static int checks, completed, frame, registryReads;
 
         internal static int Run(Assembly mod)
         {
@@ -50,8 +50,8 @@ namespace DropNSpawn.Tests
                 foreach (string name in new[] {
                     "CaptureSnapshot", "CreateHealthSnapshot", "CreateMinToolTierSnapshot", "CreateRestoreMask", "BuildConfigurationEntry", "NormalizeReferencePrefabName",
                     "RestoreSnapshots", "RestoreConfiguredComponents", "RestoreResourceComponents", "RestoreInteractiveComponents", "VisitCatalogDrops", "FixedCatalogDrop",
-                    "IsGameDataReady", "ComputeGameDataSignature", "ComputeGameDataSignatureCore", "ComputeSnapshotSignature", "ComputeSnapshotSignatureCore",
-                    "HashGameObjectCollection", "HashSnapshotGameObjectCollection", "HashPrefabNameCollection", "ProcessPendingSnapshotBuildStep" })
+                    "IsGameDataReady", "ComputeGameDataSignature", "ComputeGameDataSignatureCore", "ComputeSignatures", "ComputeSignaturesCore",
+                    "HashGameObjectCollection", "HashPrefabNameCollection", "ProcessPendingSnapshotBuildStep" })
                 {
                     foreach (MethodInfo method in manager.GetMethods(All).Where(method => method.Name == name))
                         harmony.Patch(method, transpiler: Hook(nameof(Isolate)));
@@ -107,14 +107,28 @@ namespace DropNSpawn.Tests
                 Registry.Add(good); Build();
                 Check(ReferenceEquals(Names()["Rock"], healthy) && Health(Names()["Rock"]) == 100,
                     "temporarily unregistered surviving template does not capture its overridden value on return");
-                int beforeRename = (int)Call("ComputeSnapshotSignatureCore");
+                // Preserve null item slots in the identity hash. Both signatures share
+                // one traversal and subsequent queries reuse it for the rest of the frame.
+                database.m_items.Add(null);
+                database.m_items.Add(good);
+                int identity = (int)Call("ComputeGameDataSignatureCore");
+                int snapshotHash = Fresh().Snapshot;
+                frame++;
+                int reads = registryReads;
+                var pair = ((int GameData, int Snapshot))Call("ComputeSignatures");
+                Check(pair.GameData == identity && pair.Snapshot == snapshotHash &&
+                    (int)Call("ComputeGameDataSignature") == identity, "paired and runtime identity hashes agree");
+                Call("ComputeSignatures");
+                Check(registryReads == reads + 1, "one component traversal for both signatures within a frame");
+                database.m_items.Clear();
+                int beforeRename = Fresh().Snapshot;
                 Native[good].Name = "RenamedRock";
                 int sameIdentity = (int)Call("ComputeGameDataSignatureCore");
                 SetStatic("_lastAppliedGameDataSignature", sameIdentity);
                 Build();
                 Check(!Names().Contains("Rock") && Health(Names()["RenamedRock"]) == 100 &&
                     (string)Get(healthy, "PrefabName") == "Rock", "rename updates published name without mutating earlier snapshot or recapturing overrides");
-                Check(beforeRename != (int)Call("ComputeSnapshotSignatureCore") &&
+                Check(beforeRename != Fresh().Snapshot &&
                     manager.GetField("_lastAppliedGameDataSignature", All).GetValue(null) == null,
                     "name-only refresh invalidates both snapshot binding and last-applied state");
 
@@ -158,7 +172,7 @@ namespace DropNSpawn.Tests
                 Native[scene].Alive = true;
                 Registry.Clear(); Build();
                 Check(List().Count == 0 && Names().Count == 0 &&
-                    (int)manager.GetField("_publishedSnapshotSignature", All).GetValue(null) == (int)Call("ComputeSnapshotSignatureCore"),
+                    (int)manager.GetField("_publishedSnapshotSignature", All).GetValue(null) == Fresh().Snapshot,
                     "empty registry is a valid published state, not a request to rebuild forever");
 
                 GameObject watched = Prefab("Watched", 20, 60);
@@ -243,10 +257,12 @@ namespace DropNSpawn.Tests
             if (!condition) throw new InvalidOperationException("Object snapshot: " + message);
             checks++;
         }
+        private static (int GameData, int Snapshot) Fresh() => ((int, int))Call("ComputeSignaturesCore");
         private static void Schedule()
         {
             frame++;
-            Call("ScheduleSnapshotBuildLocked", "fixture", Call("ComputeGameDataSignatureCore"), Call("ComputeSnapshotSignatureCore"));
+            var signatures = Fresh();
+            Call("ScheduleSnapshotBuildLocked", "fixture", signatures.GameData, signatures.Snapshot);
         }
         private static void Finish()
         {
@@ -290,7 +306,7 @@ namespace DropNSpawn.Tests
         private static object ReadyCatalog() => snapshots; // The fixture supplies an already-published plan, not a config/sync session.
         private static int Frame() => frame;
         private static double TimeNow() => 0;
-        private static bool ReadRegistry(ref IEnumerable<GameObject> __result) { __result = Registry; return false; }
+        private static bool ReadRegistry(ref IEnumerable<GameObject> __result) { registryReads++; __result = Registry; return false; }
         private static bool Complete(int gameDataSignature, int snapshotSignature)
         {
             completed++;

@@ -55,6 +55,7 @@ internal static partial class NetworkPayloadSyncSupport
         ZRoutedRpc.instance.Register<ZPackage>(PayloadRequestRpc, RPC_RequestPayload);
         ZRoutedRpc.instance.Register<ZPackage>(PayloadChunkRpc, RPC_ReceivePayloadChunk);
         _registeredRpc = ZRoutedRpc.instance;
+        InitializePayloadCacheLocked();
     }
 
     private static bool IsOutboundTransferPeerReady(long sender)

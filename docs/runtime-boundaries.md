@@ -309,6 +309,21 @@ Called by:
 - ESP compatibility refresh hooks
 
 ## NetworkPayloadSyncSupport
+Clients sharing a Valheim local save directory can reuse downloaded payloads in
+`DropNSpawn/cache/v1/payloads`. A custom save directory selects a separate cache.
+Each domain uses the server's SHA-256 of the uncompressed bytes. Reads enforce
+the size limits and verify the digest before the normal manifest and role checks
+commit the result. Missing, busy or damaged entries can be fetched again. Writes
+replace a complete file under a process-shared lock. A local decode failure leaves
+other profiles' copies available. Profile YAML, reference and owner data stay local.
+Old profile payload files are ignored and left in place.
+
+Workers clean up on RPC registration and after writes. Verified reads refresh
+the modification timestamp at most once a day. Cleanup removes recognized
+payloads inactive for over 90 days and interrupted writes older than 24 hours,
+then evicts the oldest payloads first to target 256 MiB. Locked files can survive
+until a later pass. Changing the disk format requires a new cache namespace.
+
 Owns:
 - Per-domain payload manifests
 - Payload serialization, compression, chunking, deltas, and cache state

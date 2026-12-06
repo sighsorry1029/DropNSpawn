@@ -72,7 +72,8 @@ internal static class ReferenceRefreshSupport
         return new LocationReferenceScan(null);
     }
 
-    internal static IEnumerable<(string LocationPrefab, GameObject RootPrefab)> EnumerateLocationRootPrefabs(LocationReferenceScan? scan = null)
+    internal static IEnumerable<(string LocationPrefab, GameObject RootPrefab)> EnumerateLocationRootPrefabs(
+        LocationReferenceScan? scan = null, Action? onUnavailable = null)
     {
         if (ZoneSystem.instance == null)
         {
@@ -99,6 +100,7 @@ internal static class ReferenceRefreshSupport
             {
                 if (prefab.Load() != LoadResult.Succeeded)
                 {
+                    onUnavailable?.Invoke();
                     continue;
                 }
 
@@ -107,6 +109,7 @@ internal static class ReferenceRefreshSupport
                 {
                     yield return (name, root);
                 }
+                else onUnavailable?.Invoke();
             }
             finally
             {

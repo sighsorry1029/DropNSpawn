@@ -134,6 +134,9 @@ internal static partial class Program
         object different = JsonSerializer.Deserialize("{\"Prefab\":\"Chest\",\"Container\":{\"DropChance\":0.75}}", entryType, JsonOptions)!;
         Check(Property(bucket, "UniqueReferenceEntry") == null, "empty location bucket has no supplemental defaults");
         Call(bucket, "AddReferenceEntry", first);
+        Check(ReferenceEquals(Property(bucket, "UniqueReferenceEntry"), first) &&
+            bucketType.GetField("_signature", All)!.GetValue(bucket) == null,
+            "a single location default needs no serialized comparison key");
         Call(bucket, "AddReferenceEntry", same);
         Check(ReferenceEquals(Property(bucket, "UniqueReferenceEntry"), first), "identical location defaults retain only the first entry");
         Call(bucket, "AddReferenceEntry", different);

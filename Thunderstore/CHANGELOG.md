@@ -1,3 +1,10 @@
+## 1.4.14 — Faster reference scans and shared downloads
+
+- Automatic spawner and object exports can collect data in one pass through location prefabs. Reference generation also reuses catalog results to avoid repeated work during startup.
+- Fix prefab provider discovery after loading cached ownership information.
+- Profiles using the same Valheim save folder can reuse downloaded rules. Each domain checks the decompressed data against the server's hash before reuse. YAML, references and ownership information remain specific to each profile.
+- Remove shared downloads after 90 days of inactivity and trim the oldest entries first when the cache exceeds 256 MiB. Existing profile caches are left in place. Update the server and clients together.
+
 ## 1.4.13 — Restore normal world spawns on first setup
 
 - When no active SpawnSystem YAML exists, keep the original normal world spawns until the host/server can seed `DNS_spawnsystem.yml` from the world's original spawn table. A reference or biome interval file alone no longer causes DNS to accept or sync an empty override. No Off/On toggle is needed.

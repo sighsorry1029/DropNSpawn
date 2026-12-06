@@ -512,6 +512,7 @@
         <Compile Include="FactionIntegration.cs"/>
         <Compile Include="LocalizationManager.cs"/>
         <Compile Include="NetworkPayloadSyncSupport.cs"/>
+        <Compile Include="NetworkPayloadSyncSupport.PayloadCache.cs"/>
         <Compile Include="NetworkPayloadSyncSupport.Codecs.cs"/>
         <Compile Include="NetworkPayloadSyncSupport.EntrySchemas.cs"/>
         <Compile Include="NetworkPayloadSyncSupport.InboundTransferCoordinator.cs"/>

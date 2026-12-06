@@ -121,7 +121,7 @@ internal static class PrefabProvenanceRegistry
             if (_allowCacheLoad &&
                 TryLoadMappingsSnapshotFromCache(assemblySignature, out InternalMappingSnapshot cachedSnapshot))
             {
-                _providerAssemblySignature = assemblySignature;
+                // A disk hit restores owner names. GetProviders still needs to discover live reflection handles.
                 _owners = cachedSnapshot.Owners;
                 _mappingSignature = cachedSnapshot.Signature;
                 _snapshot = new MappingSnapshot(

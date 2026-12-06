@@ -8,6 +8,83 @@ namespace DropNSpawn;
 
 internal static partial class ObjectDropManager
 {
+    // Only the pending object build may consume this projection. No borrowed location
+    // asset survives the iterator, and replacing the build discards the projection.
+    private sealed class LocationCapture
+    {
+        private readonly int _zone = ZoneSystem.instance.GetInstanceID();
+        private readonly string _source;
+        private readonly string? _policy;
+        private readonly (SoftReferenceableAssets.AssetID Id, string Name)[] _locations;
+        internal readonly Dictionary<string, LocationReferenceBucket> Buckets = new(StringComparer.OrdinalIgnoreCase);
+
+        internal LocationCapture(string source, ReferenceRefreshSupport.LocationReferenceScan? scan)
+        {
+            _source = source;
+            _policy = scan?.Signature;
+            _locations = Locations(scan).ToArray();
+        }
+
+        private static IEnumerable<(SoftReferenceableAssets.AssetID, string)> Locations(
+            ReferenceRefreshSupport.LocationReferenceScan? scan)
+        {
+            foreach (var location in ZoneSystem.instance.m_locations)
+            {
+                // Even the name getter can populate the soft reference. Inspect a copy
+                // and respect the same exclusions as the actual asset iterator.
+                var prefab = location.m_prefab;
+                if (prefab.IsValid && scan?.ShouldSkip(prefab.m_assetID) != true)
+                    yield return (prefab.m_assetID, prefab.name);
+            }
+        }
+
+        internal bool Matches(ReferenceRefreshSupport.LocationReferenceScan? scan, string source) =>
+            ZoneSystem.instance != null && ZoneSystem.instance.GetInstanceID() == _zone &&
+            _source == source && _policy == scan?.Signature && _locations.SequenceEqual(Locations(scan));
+    }
+
+    private static LocationCapture? PlanLocationCapture(ReferenceRefreshSupport.LocationReferenceScan? scan)
+    {
+        if (_referenceArtifactsAutoRefreshConsumed || !IsGameDataReady() || ZoneSystem.instance == null) return null;
+        string source = ComputeReferenceSourceSignature(scan);
+        string? header = scan == null ? null : ReferenceRefreshSupport.PartialLocationReferenceHeader;
+        if (!ReferenceArtifactLifecycle.TryPlanUpdate(ReferenceAutoUpdateStateKey, ReferenceConfigurationPath, source, out _, header) &&
+            !ReferenceArtifactLifecycle.TryPlanUpdate(LocationReferenceAutoUpdateStateKey, LocationReferenceConfigurationPath, source, out _, header))
+            return null;
+        return new LocationCapture(source, scan);
+    }
+
+    // Both automatic exports often need the same expensive soft assets. Read object
+    // defaults while the spawner owns each root, but publish only after normal validation.
+    internal static IEnumerable<(string LocationPrefab, GameObject RootPrefab)> EnumerateForAutomaticSpawnerReference(
+        ReferenceRefreshSupport.LocationReferenceScan? scan)
+    {
+        PendingSnapshotBuildState? pending = _pendingSnapshotBuild;
+        LocationCapture? capture = null;
+        if (pending != null)
+        {
+            try { capture = PlanLocationCapture(scan); }
+            catch (Exception error)
+            {
+                DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Deferring object location scan: {error.Message}");
+            }
+        }
+
+        List<MonoBehaviour> components = new();
+        foreach (var location in ReferenceRefreshSupport.EnumerateLocationRootPrefabs(scan, () => capture = null))
+        {
+            yield return location;
+            if (capture == null) continue;
+            try { CollectLocationReference(capture.Buckets, location.LocationPrefab, location.RootPrefab, components); }
+            catch (Exception error)
+            {
+                capture = null;
+                DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Retrying object locations independently: {error.Message}");
+            }
+        }
+        if (pending != null) pending.Locations = capture;
+    }
+
     private static List<PrefabOwnerSection<PrefabConfigurationEntry>> BuildConfigurationTemplate(
         Dictionary<string, LocationReferenceBucket> locationBuckets)
     {

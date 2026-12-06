@@ -328,6 +328,7 @@ internal static partial class ObjectDropManager
 
     private sealed class PendingSnapshotBuildState
     {
+        public LocationCapture? Locations { get; set; }
         public int GameDataSignature { get; set; }
         public int SnapshotSignature { get; set; }
         public string Source { get; set; } = "";
@@ -352,13 +353,16 @@ internal static partial class ObjectDropManager
                 return;
             }
 
-            string signature = Serializer.Serialize(entry).TrimEnd('\r', '\n');
-            if (_signature == null)
+            if (UniqueReferenceEntry == null)
             {
-                _signature = signature;
                 UniqueReferenceEntry = entry;
+                return;
             }
-            else if (!string.Equals(_signature, signature, StringComparison.Ordinal))
+
+            // Single-occurrence entries never need a serialized comparison key.
+            _signature ??= Serializer.Serialize(UniqueReferenceEntry).TrimEnd('\r', '\n');
+            string signature = Serializer.Serialize(entry).TrimEnd('\r', '\n');
+            if (!string.Equals(_signature, signature, StringComparison.Ordinal))
             {
                 // Supplemental defaults are emitted only for unambiguous prefabs.
                 // Once ambiguous, no variant or YAML string needs to be retained.
@@ -595,8 +599,7 @@ internal static partial class ObjectDropManager
                 return;
             }
 
-            int gameDataSignature = ComputeGameDataSignature();
-            int snapshotSignature = ComputeSnapshotSignature();
+            (int gameDataSignature, int snapshotSignature) = ComputeSignatures();
             if (_lastProcessedGameDataSignature == gameDataSignature &&
                 _lastProcessedSnapshotSignature == snapshotSignature)
             {
@@ -680,7 +683,7 @@ internal static partial class ObjectDropManager
         return ZNetScene.instance != null && ObjectDB.instance != null;
     }
 
-    private static void EnsureReferenceArtifactsUpToDate()
+    private static void EnsureReferenceArtifactsUpToDate(LocationCapture? captured)
     {
         if (!IsGameDataReady())
         {
@@ -717,7 +720,10 @@ internal static partial class ObjectDropManager
         }
 
         CaptureSnapshotsIfNeeded();
-        Dictionary<string, LocationReferenceBucket> locationBuckets = BuildLocationReferenceBuckets(scan);
+        Dictionary<string, LocationReferenceBucket> locationBuckets =
+            captured != null && captured.Matches(scan, currentSourceSignature)
+                ? captured.Buckets
+                : BuildLocationReferenceBuckets(scan);
         if (scan != null)
         {
             DropNSpawnPlugin.DropNSpawnLogger.LogInfo("Object automatic references omit MWL location interiors; override behavior is unchanged.");
@@ -818,8 +824,7 @@ internal static partial class ObjectDropManager
 
         // A mod may replace templates between incremental steps, even in the same frame.
         // Never publish a build against an older registry or use the per-frame hash cache here.
-        int gameDataSignature = ComputeGameDataSignatureCore();
-        int snapshotSignature = ComputeSnapshotSignatureCore();
+        (int gameDataSignature, int snapshotSignature) = ComputeSignaturesCore();
         if (gameDataSignature != buildState.GameDataSignature || snapshotSignature != buildState.SnapshotSignature)
         {
             ScheduleSnapshotBuildLocked(buildState.Source, gameDataSignature, snapshotSignature);
@@ -833,10 +838,11 @@ internal static partial class ObjectDropManager
         DropRuntimeState.Reset();
 
         _pendingSnapshotBuild = null;
-        CompleteGameDataReadyLocked(buildState.Source, buildState.GameDataSignature, buildState.SnapshotSignature);
+        CompleteGameDataReadyLocked(buildState.Source, buildState.GameDataSignature, buildState.SnapshotSignature, buildState.Locations);
     }
 
-    private static void CompleteGameDataReadyLocked(string source, int gameDataSignature, int snapshotSignature)
+    private static void CompleteGameDataReadyLocked(string source, int gameDataSignature, int snapshotSignature,
+        LocationCapture? captured = null)
     {
         EnsureLiveObjectRegistrySessionLocked();
         ClearQueuedReconcileState();
@@ -845,7 +851,7 @@ internal static partial class ObjectDropManager
         {
             if (!_referenceArtifactsAutoRefreshConsumed)
             {
-                EnsureReferenceArtifactsUpToDate();
+                EnsureReferenceArtifactsUpToDate(captured);
                 _referenceArtifactsAutoRefreshConsumed = true;
             }
             if (EnsurePrimaryOverrideConfigurationFileExists())
@@ -1706,7 +1712,7 @@ internal static partial class ObjectDropManager
             }
         }
 
-        _publishedSnapshotSignature = ComputeSnapshotSignatureCore();
+        _publishedSnapshotSignature = ComputeSignaturesCore().Snapshot;
     }
 
     private static IEnumerable<GameObject> EnumeratePrefabs()
@@ -1741,11 +1747,15 @@ internal static partial class ObjectDropManager
 
     private static IEnumerable<GameObject> EnumerateRelevantPrefabs()
     {
+        List<MonoBehaviour> components = new();
         foreach (GameObject prefab in EnumeratePrefabs())
         {
-            if (HasReferenceRelevantComponents(prefab))
+            prefab.GetComponents(components);
+            foreach (MonoBehaviour component in components)
             {
+                if (ReferenceComponentName(component) == null || component == null) continue;
                 yield return prefab;
+                break;
             }
         }
     }
@@ -1782,33 +1792,53 @@ internal static partial class ObjectDropManager
         }
     }
 
-    private static int ComputeSnapshotSignature()
+    private static (int GameData, int Snapshot) ComputeSignatures()
     {
         int frame = Time.frameCount;
-        if (_cachedSnapshotSignatureFrame == frame)
+        if (_cachedSnapshotSignatureFrame != frame)
         {
-            return _cachedSnapshotSignatureValue;
+            (int gameData, int snapshot) = ComputeSignaturesCore();
+            // A runtime drop query can already have cached the identity hash this frame.
+            if (_cachedGameDataSignatureFrame != frame)
+            {
+                _cachedGameDataSignatureValue = gameData;
+                _cachedGameDataSignatureFrame = frame;
+            }
+            _cachedSnapshotSignatureValue = snapshot;
+            _cachedSnapshotSignatureFrame = frame;
         }
 
-        int signature = ComputeSnapshotSignatureCore();
-        _cachedSnapshotSignatureFrame = frame;
-        _cachedSnapshotSignatureValue = signature;
-        return signature;
+        return (_cachedGameDataSignatureValue, _cachedSnapshotSignatureValue);
     }
 
-    private static int ComputeSnapshotSignatureCore()
+    // The two hashes share the expensive component filter. Keep the cheaper identity-only
+    // path above for live drop queries, which do not need any Unity object names.
+    private static (int GameData, int Snapshot) ComputeSignaturesCore()
     {
         if (!IsGameDataReady() || ZNetScene.instance == null || ObjectDB.instance == null)
         {
-            return 0;
+            return default;
         }
 
         unchecked
         {
-            int hash = 17;
-            hash = HashSnapshotGameObjectCollection(hash, EnumerateRelevantPrefabs());
-            hash = HashSnapshotGameObjectCollection(hash, ObjectDB.instance.m_items);
-            return hash;
+            int gameData = (17 * 31 + ZNetScene.instance.GetInstanceID()) * 31 + ObjectDB.instance.GetInstanceID();
+            int snapshot = 17;
+            // Registry order selects the first duplicate name. Null item slots contribute
+            // zero to the identity hash but have always been absent from the snapshot hash.
+            foreach (GameObject prefab in EnumerateRelevantPrefabs().Concat(ObjectDB.instance.m_items))
+            {
+                if (prefab == null)
+                {
+                    gameData *= 31;
+                    continue;
+                }
+
+                int id = prefab.GetInstanceID();
+                gameData = gameData * 31 + id;
+                snapshot = (snapshot * 31 + id) * 31 + prefab.name.GetHashCode();
+            }
+            return (gameData, snapshot);
         }
     }
 
@@ -1827,23 +1857,6 @@ internal static partial class ObjectDropManager
             foreach (GameObject prefab in prefabs)
             {
                 hash = hash * 31 + (prefab != null ? prefab.GetInstanceID() : 0);
-            }
-        }
-
-        return hash;
-    }
-
-    private static int HashSnapshotGameObjectCollection(int hash, IEnumerable<GameObject> prefabs)
-    {
-        unchecked
-        {
-            // Registry order selects the first of any duplicate names. Identity changes
-            // must invalidate bindings even when every name stays exactly the same.
-            foreach (GameObject prefab in prefabs)
-            {
-                if (prefab == null) continue;
-                hash = hash * 31 + prefab.GetInstanceID();
-                hash = hash * 31 + prefab.name.GetHashCode();
             }
         }
 
@@ -1874,40 +1887,51 @@ internal static partial class ObjectDropManager
     private static Dictionary<string, LocationReferenceBucket> BuildLocationReferenceBuckets(ReferenceRefreshSupport.LocationReferenceScan? scan = null)
     {
         Dictionary<string, LocationReferenceBucket> buckets = new(StringComparer.OrdinalIgnoreCase);
-
+        List<MonoBehaviour> components = new();
         foreach ((string locationPrefab, GameObject rootPrefab) in ReferenceRefreshSupport.EnumerateLocationRootPrefabs(scan))
         {
-            foreach (Transform transform in rootPrefab.GetComponentsInChildren<Transform>(true))
-            {
-                GameObject? gameObject = transform != null ? transform.gameObject : null;
-                if (gameObject == null)
-                {
-                    continue;
-                }
-
-                PrefabReferenceEntry? referenceEntry = CaptureLocationReferenceEntry(gameObject);
-                if (referenceEntry == null)
-                {
-                    continue;
-                }
-
-                if (!buckets.TryGetValue(referenceEntry.Prefab, out LocationReferenceBucket? bucket))
-                {
-                    bucket = new LocationReferenceBucket();
-                    buckets[referenceEntry.Prefab] = bucket;
-                }
-
-                bucket.Locations.Add(locationPrefab);
-                foreach (string component in GetLocationReferenceComponents(gameObject))
-                {
-                    bucket.Components.Add(component);
-                }
-
-                bucket.AddReferenceEntry(referenceEntry);
-            }
+            CollectLocationReference(buckets, locationPrefab, rootPrefab, components);
         }
 
         return buckets;
+    }
+
+    private static void CollectLocationReference(
+        Dictionary<string, LocationReferenceBucket> buckets, string locationPrefab,
+        GameObject rootPrefab, List<MonoBehaviour> components)
+    {
+        // Search inactive children too. Only inspect full drop data on matching objects,
+        // once per object even if it has multiple supported components.
+        Dictionary<GameObject, LocationReferenceBucket> captured = new();
+        try
+        {
+            rootPrefab.GetComponentsInChildren(true, components);
+            foreach (MonoBehaviour component in components)
+            {
+                string? name = ReferenceComponentName(component);
+                if (name == null || component == null) continue;
+                GameObject gameObject = component.gameObject;
+                if (gameObject == null) continue;
+                if (!captured.TryGetValue(gameObject, out LocationReferenceBucket? bucket))
+                {
+                    PrefabReferenceEntry? entry = CaptureLocationReferenceEntry(gameObject);
+                    if (entry == null) continue;
+                    if (!buckets.TryGetValue(entry.Prefab, out bucket))
+                    {
+                        bucket = new LocationReferenceBucket();
+                        buckets.Add(entry.Prefab, bucket);
+                    }
+                    bucket.Locations.Add(locationPrefab);
+                    bucket.AddReferenceEntry(entry);
+                    captured.Add(gameObject, bucket);
+                }
+                bucket.Components.Add(name);
+            }
+        }
+        finally
+        {
+            components.Clear();
+        }
     }
 
     private static PrefabSnapshot? CaptureSnapshot(GameObject prefab)
@@ -2017,69 +2041,20 @@ internal static partial class ObjectDropManager
         };
     }
 
-    private static IEnumerable<string> GetLocationReferenceComponents(GameObject gameObject)
+    private static string? ReferenceComponentName(MonoBehaviour component) => component switch
     {
-        if (gameObject == null)
-        {
-            yield break;
-        }
-
-        if (gameObject.GetComponent<DropOnDestroyed>() != null)
-        {
-            yield return "dropOnDestroyed";
-        }
-
-        if (gameObject.GetComponent<MineRock>() != null)
-        {
-            yield return "mineRock";
-        }
-
-        if (gameObject.GetComponent<MineRock5>() != null)
-        {
-            yield return "mineRock5";
-        }
-
-        if (gameObject.GetComponent<TreeBase>() != null)
-        {
-            yield return "treeBase";
-        }
-
-        if (gameObject.GetComponent<TreeLog>() != null)
-        {
-            yield return "treeLog";
-        }
-
-        if (gameObject.GetComponent<Container>() != null)
-        {
-            yield return "container";
-        }
-
-        if (gameObject.GetComponent<Pickable>() != null)
-        {
-            yield return "pickable";
-        }
-
-        if (gameObject.GetComponent<PickableItem>() != null)
-        {
-            yield return "pickableItem";
-        }
-
-        if (gameObject.GetComponent<Fish>() != null)
-        {
-            yield return "fish";
-        }
-
-        if (gameObject.GetComponent<Destructible>() != null)
-        {
-            yield return "destructible";
-        }
-
-    }
-
-    private static bool HasReferenceRelevantComponents(GameObject prefab)
-    {
-        return HasRelevantLiveObjectComponents(prefab);
-    }
+        DropOnDestroyed => "dropOnDestroyed",
+        MineRock => "mineRock",
+        MineRock5 => "mineRock5",
+        TreeBase => "treeBase",
+        TreeLog => "treeLog",
+        Container => "container",
+        Pickable => "pickable",
+        PickableItem => "pickableItem",
+        Fish => "fish",
+        Destructible => "destructible",
+        _ => null
+    };
 
     private static HealthSnapshot? CreateHealthSnapshot(Destructible? destructible, MineRock? mineRock, MineRock5? mineRock5, TreeBase? treeBase, TreeLog? treeLog)
     {
@@ -2151,10 +2126,10 @@ internal static partial class ObjectDropManager
             return;
         }
 
-        int snapshotSignature = ComputeSnapshotSignature();
+        (int gameDataSignature, int snapshotSignature) = ComputeSignatures();
         if (_publishedSnapshotSignature != snapshotSignature)
         {
-            ScheduleSnapshotBuildLocked("Object apply", ComputeGameDataSignature(), snapshotSignature);
+            ScheduleSnapshotBuildLocked("Object apply", gameDataSignature, snapshotSignature);
             return;
         }
 
@@ -2164,7 +2139,6 @@ internal static partial class ObjectDropManager
             return;
         }
 
-        int gameDataSignature = ComputeGameDataSignature();
         bool domainEnabled = PluginSettingsFacade.IsObjectDomainEnabled();
         Dictionary<string, string> currentEntrySignatures = BuildActiveEntrySignaturesByPrefab();
         if (StandardDomainApplySupport.IsAlreadyApplied(

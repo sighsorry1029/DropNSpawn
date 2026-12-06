@@ -17,10 +17,12 @@ internal static partial class SpawnerManager
         public CreatureSpawnerComponentSnapshot? CreatureSpawner { get; set; }
     }
 
-    private static List<TemplateAggregate> BuildTemplateAggregates(ReferenceRefreshSupport.LocationReferenceScan? scan = null)
+    private static List<TemplateAggregate> BuildTemplateAggregates(
+        IEnumerable<(string LocationPrefab, GameObject RootPrefab)>? locations = null)
     {
         Dictionary<string, TemplateAggregate> aggregates = new(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, SortedSet<string>> locationPrefabsBySpawnerPrefab = BuildLocationReferenceLookup(scan);
+        Dictionary<string, SortedSet<string>> locationPrefabsBySpawnerPrefab =
+            BuildLocationReferenceLookup(locations ?? ReferenceRefreshSupport.EnumerateLocationRootPrefabs());
 
         foreach (SpawnAreaComponentSnapshot snapshot in SpawnAreaSnapshots)
         {
@@ -121,13 +123,17 @@ internal static partial class SpawnerManager
         return SerializeLocationReferenceEntries(entries, ownerNamesByPrefab);
     }
 
-    private static Dictionary<string, SortedSet<string>> BuildLocationReferenceLookup(ReferenceRefreshSupport.LocationReferenceScan? scan)
+    private static Dictionary<string, SortedSet<string>> BuildLocationReferenceLookup(
+        IEnumerable<(string LocationPrefab, GameObject RootPrefab)> locations)
     {
         Dictionary<string, SortedSet<string>> groupedInstances = new(StringComparer.OrdinalIgnoreCase);
 
-        foreach ((string locationPrefab, GameObject rootPrefab) in ReferenceRefreshSupport.EnumerateLocationRootPrefabs(scan))
+        List<SpawnArea> areas = new();
+        List<CreatureSpawner> spawners = new();
+        foreach ((string locationPrefab, GameObject rootPrefab) in locations)
         {
-            foreach (SpawnArea spawnArea in rootPrefab.GetComponentsInChildren<SpawnArea>(true))
+            rootPrefab.GetComponentsInChildren(true, areas);
+            foreach (SpawnArea spawnArea in areas)
             {
                 if (spawnArea == null || spawnArea.gameObject == null)
                 {
@@ -140,7 +146,9 @@ internal static partial class SpawnerManager
                     locationPrefab);
             }
 
-            foreach (CreatureSpawner creatureSpawner in rootPrefab.GetComponentsInChildren<CreatureSpawner>(true))
+            areas.Clear();
+            rootPrefab.GetComponentsInChildren(true, spawners);
+            foreach (CreatureSpawner creatureSpawner in spawners)
             {
                 if (creatureSpawner == null || creatureSpawner.gameObject == null)
                 {
@@ -152,6 +160,7 @@ internal static partial class SpawnerManager
                     GetLocationReferencePrefabName(creatureSpawner.gameObject),
                     locationPrefab);
             }
+            spawners.Clear();
         }
 
         return groupedInstances;
@@ -193,14 +202,14 @@ internal static partial class SpawnerManager
         DropNSpawnPlugin.DropNSpawnLogger.LogInfo(logMessage);
     }
 
-    private static void EnsureReferenceArtifactsUpToDate()
+    private static void EnsureReferenceArtifactsUpToDate(IEnumerable<string> availablePrefabs)
     {
         if (!IsGameDataReady())
         {
             return;
         }
 
-        bool usedReferenceSnapshots = EnsureSpawnerReferenceConfigurationUpToDate();
+        bool usedReferenceSnapshots = EnsureSpawnerReferenceConfigurationUpToDate(availablePrefabs);
 
         if (usedReferenceSnapshots)
         {
@@ -208,11 +217,11 @@ internal static partial class SpawnerManager
         }
     }
 
-    private static bool EnsureSpawnerReferenceConfigurationUpToDate()
+    private static bool EnsureSpawnerReferenceConfigurationUpToDate(IEnumerable<string> availablePrefabs)
     {
         ReferenceRefreshSupport.LocationReferenceScan? scan = ReferenceRefreshSupport.CreateAutomaticLocationScan();
         string? requiredHeader = scan == null ? null : ReferenceRefreshSupport.PartialLocationReferenceHeader;
-        string currentSourceSignature = ComputeReferenceSourceSignature(scan);
+        string currentSourceSignature = ComputeReferenceSourceSignature(scan, availablePrefabs);
         bool writePrimaryReference = ReferenceArtifactLifecycle.TryPlanUpdate(
             ReferenceAutoUpdateStateKey,
             ReferenceConfigurationPath,
@@ -231,7 +240,7 @@ internal static partial class SpawnerManager
         }
 
         CaptureSnapshotsIfNeeded();
-        List<TemplateAggregate> aggregates = BuildTemplateAggregates(scan);
+        List<TemplateAggregate> aggregates = BuildTemplateAggregates(ObjectDropManager.EnumerateForAutomaticSpawnerReference(scan));
         string? referenceContent = writePrimaryReference ? BuildReferenceConfigurationTemplate(aggregates) : null;
         string? locationReferenceContent = writeLocationReference ? BuildLocationReferenceConfigurationTemplate(aggregates) : null;
         if (scan != null)
@@ -293,9 +302,10 @@ internal static partial class SpawnerManager
         }
     }
 
-    private static string ComputeReferenceSourceSignature(ReferenceRefreshSupport.LocationReferenceScan? scan = null)
+    private static string ComputeReferenceSourceSignature(ReferenceRefreshSupport.LocationReferenceScan? scan = null,
+        IEnumerable<string>? availablePrefabs = null)
     {
-        string signature = ReferenceRefreshSupport.ComputeStableHashForKeys(BuildCurrentSpawnerReferencePrefabKeys());
+        string signature = ReferenceRefreshSupport.ComputeStableHashForKeys(availablePrefabs ?? BuildCurrentSpawnerReferencePrefabKeys());
         return scan == null ? signature : ReferenceRefreshSupport.ComputeStableHash(signature + ":" + scan.Signature);
     }
 

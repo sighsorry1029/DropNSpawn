@@ -7,26 +7,17 @@ namespace DropNSpawn;
 
 internal static partial class NetworkPayloadSyncSupport
 {
-    private static void ClearAvailablePayloadLocked<TEntry>(DomainTransport<TEntry> transport, bool deleteCacheFile = false)
-    {
-        string hash = transport.AvailableHash;
-        transport.AvailableHash = "";
-        transport.AvailablePayloadBytes = null;
-        transport.AvailableEntries = null;
-        transport.AvailablePayloadIndex = null;
-        if (deleteCacheFile && !string.IsNullOrWhiteSpace(hash))
-        {
-            DeleteCacheFileIfPresent(transport.CacheDirectoryName, hash);
-        }
-    }
-
     private static void InvalidateMalformedAvailablePayloadLocked<TEntry>(
         DomainTransport<TEntry> transport,
         string hash,
         string reason,
         Exception? ex = null)
     {
-        ClearAvailablePayloadLocked(transport, deleteCacheFile: true);
+        // A local decode failure does not invalidate hash-verified bytes for other profiles.
+        transport.AvailableHash = "";
+        transport.AvailablePayloadBytes = null;
+        transport.AvailableEntries = null;
+        transport.AvailablePayloadIndex = null;
 
         if (!string.IsNullOrWhiteSpace(hash) &&
             string.Equals(transport.DesiredPayloadManifest.Hash, hash, StringComparison.Ordinal))
@@ -111,7 +102,6 @@ internal static partial class NetworkPayloadSyncSupport
         transport.RequestStartedAt = 0f;
         transport.BlockedManifestHash = hash ?? "";
         transport.BlockedManifestReason = reason ?? "";
-        DeleteCacheFileIfPresent(transport.CacheDirectoryName, hash ?? "");
         DropNSpawnPlugin.DropNSpawnLogger.LogWarning(
             $"Synchronized {transport.DisplayName} payload '{hash}' is blocked until the server publishes a different manifest. desiredHash={(transport.DesiredPayloadManifest.Hash.Length > 0 ? transport.DesiredPayloadManifest.Hash : "<none>")} reason={reason}");
     }
@@ -198,7 +188,7 @@ internal static partial class NetworkPayloadSyncSupport
             return true;
         }
 
-        string cachePath = GetCachePath(transport.CacheDirectoryName, manifest.Hash);
+        string? cachePath = GetCachePath(transport.CacheDirectoryName, manifest.Hash);
         if (!File.Exists(cachePath))
         {
             return false;

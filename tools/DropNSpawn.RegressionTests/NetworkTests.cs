@@ -3,9 +3,62 @@ using System.Reflection;
 
 internal static partial class Program
 {
+    private static void CheckPayloadCache(Type network)
+    {
+        var directory = Directory.CreateTempSubdirectory("dns-payload-");
+        var root = network.GetField("_payloadCacheDirectory", All)!;
+        object? previous = root.GetValue(null);
+        try
+        {
+            root.SetValue(null, directory.FullName);
+            byte[] bytes = { 10, 20, 30 };
+            string hash = (string)Invoke(network, null, "ComputeSha256", bytes)!;
+            byte[] compressed = (byte[])Invoke(network, null, "CompressBytes", bytes)!;
+            string PathFor(string domain) => (string)Invoke(network, null, "GetCachePath", domain, hash)!;
+            string path = PathFor("character");
+            var write = network.GetMethods(All).Single(m => m.Name == "WriteCacheFile" && m.GetParameters().Length == 3);
+            void Write() => write.Invoke(null, new object[] { "character", hash, compressed });
+            object?[] args = { "character", "fixture", hash, null, null };
+            bool Read() => (bool)network.GetMethod("TryReadCachedPayloadBytes", All)!.Invoke(null, args)!;
+            Check(PathFor("../character") == null && PathFor("object") != path, "payload paths isolate known domains");
+            Write();
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-70));
+            Check(Read() && bytes.SequenceEqual((byte[])args[3]!) && File.GetLastWriteTimeUtc(path) > DateTime.UtcNow.AddHours(-1),
+                "verified payload hit refreshes retention");
+            using (File.Open(Path.Combine(directory.FullName, ".lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Check(!Read(), "busy shared cache falls back to network");
+            Check(Read(), "busy reader leaves valid bytes intact");
+            File.WriteAllBytes(path, (byte[])Invoke(network, null, "CompressBytes", new byte[] { 99 })!);
+            Check(!Read(), "wrong payload digest rejected");
+            File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4 });
+            Check(!Read(), "broken gzip rejected");
+
+            string old = PathFor("object"), temp = old + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string foreign = temp + ".bak", fresh = old + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            foreach (string file in new[] { old, temp, foreign, fresh })
+            {
+                File.WriteAllBytes(file, compressed);
+                if (file != fresh) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-91));
+            }
+            string oldest = PathFor("events");
+            using (FileStream file = File.Create(oldest)) file.SetLength(256L * 1024 * 1024);
+            File.SetLastWriteTimeUtc(oldest, DateTime.UtcNow.AddDays(-2));
+            Write();
+            Check(Read() && !File.Exists(oldest), "atomic repair and oldest-first budget eviction");
+            Check(!File.Exists(old) && !File.Exists(temp) && File.Exists(foreign) && File.Exists(fresh),
+                "expiry only removes owned inactive payloads and stale temporary files");
+        }
+        finally
+        {
+            root.SetValue(null, previous);
+            directory.Delete(true);
+        }
+    }
+
     private static void CheckNetworkContracts(ModContract mod)
     {
         Type network = mod.Type("NetworkPayloadSyncSupport");
+        CheckPayloadCache(network);
         Type transferType = network.GetNestedType("PendingInboundTransfer", All)!;
 
         // These are buffer/descriptor contracts, not routed RPC tests. The caller

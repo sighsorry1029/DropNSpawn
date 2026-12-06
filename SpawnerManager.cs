@@ -556,7 +556,7 @@ internal static partial class SpawnerManager
             CleanupRegisteredCreatureSpawners();
             if (DropNSpawnPlugin.IsSourceOfTruth && !_referenceArtifactsAutoRefreshConsumed)
             {
-                EnsureReferenceArtifactsUpToDate();
+                EnsureReferenceArtifactsUpToDate(availablePrefabs);
                 _referenceArtifactsAutoRefreshConsumed = true;
             }
             else if (!DropNSpawnPlugin.IsSourceOfTruth)

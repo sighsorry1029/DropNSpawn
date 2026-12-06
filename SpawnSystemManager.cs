@@ -255,13 +255,6 @@ internal static partial class SpawnSystemManager
     private static string _cachedConfiguredSpawnSystemResolutionKeysSignature = "";
     private static int _cachedConfiguredSpawnSystemResolutionKeysSceneStamp = int.MinValue;
 
-    private sealed class ReferenceCatalogSnapshot
-    {
-        public List<SpawnSystemConfigurationEntry> LiveEntries { get; } = new();
-        public string SourceSignature { get; set; } = "";
-        public bool HasAnyEntries => LiveEntries.Count > 0;
-    }
-
     private static string ReferenceConfigurationPath => Path.Combine(DropNSpawnPlugin.YamlConfigDirectoryPath, $"{PluginSettingsFacade.GetYamlDomainFilePrefix("spawnsystem")}.reference.yml");
     private static string PrimaryOverrideConfigurationPathYml => Path.Combine(DropNSpawnPlugin.YamlConfigDirectoryPath, $"{PluginSettingsFacade.GetYamlDomainFilePrefix("spawnsystem")}.yml");
     private static string PrimaryOverrideConfigurationPathYaml => Path.Combine(DropNSpawnPlugin.YamlConfigDirectoryPath, $"{PluginSettingsFacade.GetYamlDomainFilePrefix("spawnsystem")}.yaml");

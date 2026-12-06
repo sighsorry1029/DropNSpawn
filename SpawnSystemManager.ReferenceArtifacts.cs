@@ -8,18 +8,6 @@ namespace DropNSpawn;
 
 internal static partial class SpawnSystemManager
 {
-    private static ReferenceCatalogSnapshot BuildCurrentReferenceCatalogSnapshot()
-    {
-        return BuildReferenceCatalogSnapshot();
-    }
-
-    private static string BuildReferenceConfigurationTemplate(
-        ReferenceCatalogSnapshot? referenceCatalogSnapshot = null)
-    {
-        referenceCatalogSnapshot ??= BuildReferenceCatalogSnapshot();
-        return SerializeReferenceEntries(referenceCatalogSnapshot.LiveEntries);
-    }
-
     private static string SerializeReferenceEntries(IEnumerable<SpawnSystemConfigurationEntry> entries)
     {
         StringBuilder builder = new();
@@ -61,8 +49,8 @@ internal static partial class SpawnSystemManager
             return;
         }
 
-        ReferenceCatalogSnapshot referenceCatalogSnapshot = BuildCurrentReferenceCatalogSnapshot();
-        if (!referenceCatalogSnapshot.HasAnyEntries)
+        var referenceCatalogSnapshot = BuildCurrentReferenceCatalogSnapshot();
+        if (referenceCatalogSnapshot.Content.Length == 0)
         {
             return;
         }
@@ -77,7 +65,7 @@ internal static partial class SpawnSystemManager
         }
 
         WriteReferenceConfigurationFile(
-            BuildReferenceConfigurationTemplate(referenceCatalogSnapshot),
+            referenceCatalogSnapshot.Content,
             $"{ReferenceArtifactLifecycle.FormatAction(updateKind)} spawnsystem reference configuration at {ReferenceConfigurationPath}.");
         ReferenceArtifactLifecycle.RecordUpdate(
             ReferenceAutoUpdateStateKey,
@@ -124,14 +112,14 @@ internal static partial class SpawnSystemManager
                 return false;
             }
 
-            ReferenceCatalogSnapshot referenceCatalogSnapshot = BuildCurrentReferenceCatalogSnapshot();
-            if (!referenceCatalogSnapshot.HasAnyEntries)
+            var referenceCatalogSnapshot = BuildCurrentReferenceCatalogSnapshot();
+            if (referenceCatalogSnapshot.Content.Length == 0)
             {
                 error = "SpawnSystem game data is not ready yet.";
                 return false;
             }
 
-            content = BuildReferenceConfigurationTemplate(referenceCatalogSnapshot);
+            content = referenceCatalogSnapshot.Content;
             sourceSignature = referenceCatalogSnapshot.SourceSignature;
             logMessage = $"Updated spawnsystem reference configuration at {ReferenceConfigurationPath}.";
             path = ReferenceConfigurationPath;
@@ -157,13 +145,13 @@ internal static partial class SpawnSystemManager
                 return;
             }
 
-            ReferenceCatalogSnapshot referenceCatalogSnapshot = BuildCurrentReferenceCatalogSnapshot();
-            if (!referenceCatalogSnapshot.HasAnyEntries)
+            var referenceCatalogSnapshot = BuildCurrentReferenceCatalogSnapshot();
+            if (referenceCatalogSnapshot.Content.Length == 0)
             {
                 return;
             }
 
-            content = BuildReferenceConfigurationTemplate(referenceCatalogSnapshot);
+            content = referenceCatalogSnapshot.Content;
             sourceSignature = referenceCatalogSnapshot.SourceSignature;
             logMessage = $"Updated spawnsystem reference configuration at {ReferenceConfigurationPath}.";
         }
@@ -263,9 +251,9 @@ internal static partial class SpawnSystemManager
         return entries;
     }
 
-    private static ReferenceCatalogSnapshot BuildReferenceCatalogSnapshot()
+    private static (string Content, string SourceSignature) BuildCurrentReferenceCatalogSnapshot()
     {
-        ReferenceCatalogSnapshot snapshot = new();
+        List<SpawnSystemConfigurationEntry> liveEntries = new();
         HashSet<string> liveKeys = new(StringComparer.Ordinal);
         foreach (SpawnSystem.SpawnData spawnData in EnumerateUpstreamReferenceSpawnData())
         {
@@ -273,20 +261,18 @@ internal static partial class SpawnSystemManager
             string stableKey = GetStableReferenceSortKey(entry);
             if (liveKeys.Add(stableKey))
             {
-                snapshot.LiveEntries.Add(entry);
+                liveEntries.Add(entry);
             }
         }
 
         List<SpawnSystemConfigurationEntry> mergedEntries = MergeUniqueReferenceEntriesWithExternalProjections(
-            snapshot.LiveEntries,
+            liveEntries,
             forceRefresh: true);
-        snapshot.LiveEntries.Clear();
-        snapshot.LiveEntries.AddRange(mergedEntries);
-        snapshot.LiveEntries.Sort(CompareReferenceEntriesForOutput);
-
-        string renderedContent = SerializeReferenceEntries(snapshot.LiveEntries);
-        snapshot.SourceSignature = ReferenceRefreshSupport.ComputeStableHash(renderedContent);
-        return snapshot;
+        if (mergedEntries.Count == 0) return ("", "");
+        mergedEntries.Sort(CompareReferenceEntriesForOutput);
+        // Write exactly the text that was hashed, including external projections and owner ordering.
+        string content = SerializeReferenceEntries(mergedEntries);
+        return (content, ReferenceRefreshSupport.ComputeStableHash(content));
     }
 
     private static IEnumerable<SpawnSystem.SpawnData> EnumerateUpstreamReferenceSpawnData()
