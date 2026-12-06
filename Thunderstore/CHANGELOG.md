@@ -1,3 +1,10 @@
+## 1.4.15 — Preserve world spawns from Bestiary and Monstrum
+
+- Fixed missing normal world spawns when other mods add creatures during zone startup. With auto-import enabled, the host now adds missing prefabs to `DNS_spawnsystem_imported.yml` after the first zones load.
+- Separate rules for the same creature, including daytime and nighttime spawns, stay together without duplicating them in each new zone. Existing YAML choices, disabled prefabs and explicitly empty spawn tables are preserved.
+- `DNS_spawnsystem.reference.yml` now uses the spawn rules observed during registration. Wait for the first zones to load before checking it. Imported rules remain editable and are kept on later starts.
+- Update the server and clients together.
+
 ## 1.4.14 — Faster reference scans and shared downloads
 
 - Automatic spawner and object exports can collect data in one pass through location prefabs. Reference generation also reuses catalog results to avoid repeated work during startup.

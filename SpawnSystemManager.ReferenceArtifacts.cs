@@ -163,78 +163,6 @@ internal static partial class SpawnSystemManager
             sourceSignature);
     }
 
-    private static CreatureManagerSpawnReferenceSupport.ReferenceSnapshot? TryGetExternalReferenceProjectionSnapshot(bool forceRefresh)
-    {
-        try
-        {
-            return CreatureManagerSpawnReferenceSupport.GetReferenceSnapshot(forceRefresh);
-        }
-        catch (Exception ex)
-        {
-            DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Failed to collect external spawnsystem reference projections. {ex}");
-            return null;
-        }
-    }
-
-    private static List<SpawnSystemConfigurationEntry> GetExternalReferenceProjectionEntries(bool forceRefresh)
-    {
-        CreatureManagerSpawnReferenceSupport.ReferenceSnapshot? snapshot =
-            TryGetExternalReferenceProjectionSnapshot(forceRefresh);
-        return snapshot?.Projections
-            .Select(projection => projection.Entry)
-            .Where(entry => entry != null && !string.IsNullOrWhiteSpace(entry.Prefab))
-            .ToList() ?? new List<SpawnSystemConfigurationEntry>();
-    }
-
-    private static List<SpawnSystemConfigurationEntry> MergeUniqueReferenceEntriesWithExternalProjections(
-        IEnumerable<SpawnSystemConfigurationEntry> entries,
-        bool forceRefresh)
-    {
-        List<SpawnSystemConfigurationEntry> mergedEntries = entries?.ToList() ?? new List<SpawnSystemConfigurationEntry>();
-        HashSet<string> stableKeys = new(
-            mergedEntries.Select(GetStableReferenceSortKey),
-            StringComparer.Ordinal);
-
-        foreach (SpawnSystemConfigurationEntry externalEntry in GetExternalReferenceProjectionEntries(forceRefresh))
-        {
-            if (!stableKeys.Add(GetStableReferenceSortKey(externalEntry)))
-            {
-                continue;
-            }
-
-            mergedEntries.Add(externalEntry);
-        }
-
-        return mergedEntries;
-    }
-
-    private static List<SpawnSystemConfigurationEntry> MergeScaffoldEntriesWithExternalProjections(
-        IEnumerable<SpawnSystemConfigurationEntry> entries,
-        bool forceRefresh)
-    {
-        List<SpawnSystemConfigurationEntry> mergedEntries = entries?.ToList() ?? new List<SpawnSystemConfigurationEntry>();
-        Dictionary<string, int> nativeCoverage = new(StringComparer.Ordinal);
-        foreach (SpawnSystemConfigurationEntry entry in mergedEntries)
-        {
-            string stableKey = GetStableReferenceSortKey(entry);
-            nativeCoverage[stableKey] = nativeCoverage.TryGetValue(stableKey, out int count) ? count + 1 : 1;
-        }
-
-        foreach (SpawnSystemConfigurationEntry externalEntry in GetExternalReferenceProjectionEntries(forceRefresh))
-        {
-            string stableKey = GetStableReferenceSortKey(externalEntry);
-            if (nativeCoverage.TryGetValue(stableKey, out int coveredCount) && coveredCount > 0)
-            {
-                nativeCoverage[stableKey] = coveredCount - 1;
-                continue;
-            }
-
-            mergedEntries.Add(externalEntry);
-        }
-
-        return mergedEntries;
-    }
-
     private static List<SpawnSystemConfigurationEntry> BuildTemplateFullScaffoldEntries(SpawnSystemSnapshot snapshot)
     {
         List<SpawnSystemConfigurationEntry> entries = new();
@@ -248,29 +176,24 @@ internal static partial class SpawnSystemManager
             }
         }
 
+        // The scaffold is a snapshot of the effective table. Supplement only
+        // missing prefabs so configured rows keep their exact user values.
+        var covered = new HashSet<string>(entries.Select(e => e.Prefab ?? ""), ImportNameComparer);
+        foreach (var group in ZoneRegistrations)
+            if (!covered.Contains(group.Key))
+                foreach (var row in group.Value)
+                    if (row.m_prefab != null)
+                        entries.Add(ConvertToConfigurationEntry(new SpawnSystemEntrySnapshot { Data = row }));
         return entries;
     }
 
     private static (string Content, string SourceSignature) BuildCurrentReferenceCatalogSnapshot()
     {
-        List<SpawnSystemConfigurationEntry> liveEntries = new();
-        HashSet<string> liveKeys = new(StringComparer.Ordinal);
-        foreach (SpawnSystem.SpawnData spawnData in EnumerateUpstreamReferenceSpawnData())
-        {
-            SpawnSystemConfigurationEntry entry = ConvertToReferenceEntry(spawnData);
-            string stableKey = GetStableReferenceSortKey(entry);
-            if (liveKeys.Add(stableKey))
-            {
-                liveEntries.Add(entry);
-            }
-        }
-
-        List<SpawnSystemConfigurationEntry> mergedEntries = MergeUniqueReferenceEntriesWithExternalProjections(
-            liveEntries,
-            forceRefresh: true);
+        var mergedEntries = IncludeZoneRegistrations(EnumerateUpstreamReferenceSpawnData())
+            .Select(ConvertToReferenceEntry).ToList();
         if (mergedEntries.Count == 0) return ("", "");
         mergedEntries.Sort(CompareReferenceEntriesForOutput);
-        // Write exactly the text that was hashed, including external projections and owner ordering.
+        // Write exactly the text that was hashed, including observed registrations and owner ordering.
         string content = SerializeReferenceEntries(mergedEntries);
         return (content, ReferenceRefreshSupport.ComputeStableHash(content));
     }

@@ -58,9 +58,7 @@ internal static partial class SpawnSystemManager
         StringBuilder builder = new();
         bool wroteAny = false;
 
-        List<SpawnSystemConfigurationEntry> entries = MergeScaffoldEntriesWithExternalProjections(
-            BuildTemplateFullScaffoldEntries(snapshot),
-            forceRefresh: true);
+        List<SpawnSystemConfigurationEntry> entries = BuildTemplateFullScaffoldEntries(snapshot);
         foreach (PrefabOwnerSection<SpawnSystemConfigurationEntry> section in BuildBiomeOrderedReferenceSections(entries))
         {
             foreach (SpawnSystemConfigurationEntry entry in section.Entries)
@@ -84,7 +82,7 @@ internal static partial class SpawnSystemManager
 
         AppendTemplateComment(builder, $"This file is auto-loaded from {Path.GetFileName(PrimaryOverrideConfigurationPathYml)} or {Path.GetFileName(PrimaryOverrideConfigurationPathYaml)}, plus any {PluginSettingsFacade.GetYamlDomainSupplementalPrefix("spawnsystem")}*.yml/.yaml files.");
         AppendTemplateComment(builder, "Loaded files are concatenated in filename order after the primary file.");
-        AppendTemplateComment(builder, "Seeded from the original normal world spawn table, not live zone overrides or external reference projections.");
+        AppendTemplateComment(builder, "Seeded from the original normal world spawn table. Additional rules registered during zone startup can appear in the imported file.");
         AppendTemplateComment(builder, $"Use dns:reference spawnsystem when you want to export {PluginSettingsFacade.GetYamlDomainFilePrefix("spawnsystem")}.reference.yml for a compact reference snapshot, or {PluginSettingsFacade.GetYamlDomainFilePrefix("spawnsystem")}.full.yml for exhaustive field examples.");
         AppendTemplateComment(builder, "Active SpawnSystem files together replace the normal world spawn table. Use [] with no other rows to disable normal spawns, even with auto-import On. In a populated table, keep an enabled: false row to exclude one prefab.");
         AppendTemplateComment(builder, "requiredGlobalKey also supports 'key 10' to require at least that numeric value and consume it after each successful spawn.");

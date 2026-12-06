@@ -486,6 +486,19 @@ internal static partial class SpawnSystemManager
             return false;
         }
 
+        if (_zoneRegistrationsChanged && ZNetScene.instance != null && ObjectDB.instance != null)
+        {
+            _zoneRegistrationsChanged = false;
+            if (DropNSpawnPlugin.IsSourceOfTruth)
+            {
+                // Coalesce all zones loaded together. Reuse the normal validated file,
+                // compilation, peer sync and live reattachment path only on a real import.
+                if (TryImportUnconfiguredSpawnPrefabs()) ReloadConfiguration();
+                EnsureReferenceArtifactsUpToDate();
+            }
+            return true;
+        }
+
         if (TryActivateCompletedPreparedEntriesBuildLocked())
         {
             return true;
@@ -524,7 +537,8 @@ internal static partial class SpawnSystemManager
 
     private static bool HasPendingReconcileWorkLocked()
     {
-        return BuildPipelineState.CompletedPreparedEntriesBuildResult != null ||
+        return _zoneRegistrationsChanged ||
+               BuildPipelineState.CompletedPreparedEntriesBuildResult != null ||
                BuildPipelineState.PendingCompiledTableBuild != null ||
                DeferredBiomeState.HasWork ||
                PendingLiveSystemAttaches.Count > 0 ||
@@ -638,7 +652,7 @@ internal static partial class SpawnSystemManager
                 TryCreatePrimaryOverride();
                 paths = EnumerateOverrideConfigurationPaths().ToList();
             }
-            else if (TryImportUnconfiguredSpawnPrefabs())
+            if (paths.Count != 0 && TryImportUnconfiguredSpawnPrefabs())
             {
                 paths = EnumerateOverrideConfigurationPaths().ToList();
             }

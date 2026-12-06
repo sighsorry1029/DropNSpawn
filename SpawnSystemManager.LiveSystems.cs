@@ -7,11 +7,13 @@ namespace DropNSpawn;
 
 internal static partial class SpawnSystemManager
 {
-    internal static void OnSpawnSystemAwake(SpawnSystem? system)
+    internal static void OnSpawnSystemAwake(SpawnSystem? system, HashSet<SpawnSystem.SpawnData>? before)
     {
         lock (Sync)
         {
             TrackLiveSystemLocked(system);
+            if (system != null && before != null && DropNSpawnPlugin.IsSourceOfTruth)
+                ObserveZoneRegistrations(system, before);
             if (system == null ||
                 ZNetScene.instance == null ||
                 ObjectDB.instance == null ||
@@ -131,6 +133,8 @@ internal static partial class SpawnSystemManager
 
         FinalizeAllPendingCompiledTableRetirementsLocked();
         _liveSystemsRegistrySceneInstanceId = currentSceneInstanceId;
+        ZoneRegistrations.Clear();
+        _zoneRegistrationsChanged = false;
         _primaryWriteError = null;
         LiveSystemsById.Clear();
         LiveSystemsSnapshot.Clear();

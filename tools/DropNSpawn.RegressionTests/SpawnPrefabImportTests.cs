@@ -3,9 +3,41 @@ using System.Reflection;
 
 internal static partial class Program
 {
+    private static void CheckZoneRegistrations(ModContract mod, Type manager)
+    {
+        Type type = mod.LoadGameAssembly("assembly_valheim").GetType("SpawnSystem+SpawnData", true)!;
+        object day = Activator.CreateInstance(type)!;
+        object night = Activator.CreateInstance(type)!;
+        type.GetField("m_spawnAtDay")!.SetValue(day, true);
+        type.GetField("m_spawnAtDay")!.SetValue(night, false);
+        var weather = new List<string> { "Clear" };
+        type.GetField("m_requiredEnvironments")!.SetValue(day, weather);
+        var groups = (IDictionary)manager.GetField("ZoneRegistrations", All)!.GetValue(null)!;
+        const string name = "ObservedFox";
+        IList rules = ListOf(type, day, night, day);
+        bool Remember() => (bool)Invoke(manager, null, "RememberZoneGroup", name, rules)!;
+        try
+        {
+            Check(Remember() && !Remember(), "repeated zone registrations are captured once");
+            IList saved = (IList)groups[name]!;
+            Check(saved.Count == 3 && !ReferenceEquals(day, saved[0]), "snapshot owns copies and retains all rows");
+            var uncovered = ((IEnumerable)Invoke(manager, null, "UncoveredRegistrations", ListOf(type, day), saved)!)
+                .Cast<object>().ToList();
+            Check(uncovered.SequenceEqual(new[]{saved[1],saved[2]}),
+                "one native day row covers one registration, leaving night and repeated day");
+            weather.Add("Rain");
+            Check(((List<string>)type.GetField("m_requiredEnvironments")!.GetValue(saved[0])!).Count == 1 && Remember(),
+                "later provider edits refresh the snapshot without mutating earlier copies");
+            rules.RemoveAt(2);
+            Check(Remember() && ((IList)groups[name]!).Count == 2, "changed provider group replaces earlier rows");
+        }
+        finally { groups.Remove(name); }
+    }
+
     private static void CheckSpawnPrefabImports(ModContract mod)
     {
         var manager = mod.Type("SpawnSystemManager");
+        CheckZoneRegistrations(mod, manager);
         var files = mod.Type("DomainConfigurationFileSupport");
         string dir = Directory.CreateTempSubdirectory("dns-spawn-import-").FullName;
         string primary = Path.Combine(dir, "DNS_spawnsystem.yml");

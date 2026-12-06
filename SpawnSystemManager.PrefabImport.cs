@@ -13,6 +13,94 @@ internal static partial class SpawnSystemManager
     private const string ImportHeader = "# DropNSpawn: automatically imported normal world spawn rules.";
     private static readonly StringComparer ImportNameComparer = StringComparer.OrdinalIgnoreCase;
 
+    // A zone can already contain a compiled DNS table when a provider appends its
+    // rows. Only the difference in row identity belongs to the provider. Never
+    // promote an attached DNS override, event list, or a provider's guessed defaults.
+    private static readonly Dictionary<string, List<SpawnSystem.SpawnData>> ZoneRegistrations = new(ImportNameComparer);
+    private static readonly FieldInfo[] SpawnFields = typeof(SpawnSystem.SpawnData)
+        .GetFields(BindingFlags.Public | BindingFlags.Instance);
+    private static bool _zoneRegistrationsChanged;
+
+    internal static HashSet<SpawnSystem.SpawnData>? BeforeZoneRegistration(SpawnSystem system)
+    {
+        if (!DropNSpawnPlugin.IsSourceOfTruth || system == null) return null;
+        var rows = new HashSet<SpawnSystem.SpawnData>();
+        if (system.m_spawnLists != null)
+            foreach (var list in system.m_spawnLists)
+                if (list != null && list.m_spawners != null)
+                    rows.UnionWith(list.m_spawners);
+        return rows;
+    }
+
+    private static void ObserveZoneRegistrations(SpawnSystem system, HashSet<SpawnSystem.SpawnData> before)
+    {
+        if (system.m_spawnLists == null) return;
+        Dictionary<string, List<SpawnSystem.SpawnData>>? added = null;
+        foreach (var list in system.m_spawnLists)
+        {
+            if (list == null || list.m_spawners == null) continue;
+            foreach (var row in list.m_spawners)
+            {
+                if (row == null || !before.Add(row) || row.m_prefab == null) continue;
+                string name = row.m_prefab.name;
+                added ??= new(ImportNameComparer);
+                if (!added.TryGetValue(name, out var rows)) added.Add(name, rows = new());
+                rows.Add(row);
+            }
+        }
+        if (added == null) return;
+        foreach (var group in added)
+            _zoneRegistrationsChanged |= RememberZoneGroup(group.Key, group.Value);
+    }
+
+    // Keep the most recent complete registration for this prefab. Repeated zones
+    // must not multiply rows, while distinct day/night rows keep their order.
+    private static bool RememberZoneGroup(string name, List<SpawnSystem.SpawnData> rows)
+    {
+        if (ZoneRegistrations.TryGetValue(name, out var prior) && prior.Count == rows.Count &&
+            prior.Zip(rows, SameRegistration).All(equal => equal)) return false;
+        ZoneRegistrations[name] = rows.Select(CloneRegistration).ToList();
+        return true;
+    }
+
+    private static SpawnSystem.SpawnData CloneRegistration(SpawnSystem.SpawnData row)
+    {
+        var copy = row.Clone();
+        if (row.m_requiredEnvironments != null) copy.m_requiredEnvironments = new(row.m_requiredEnvironments);
+        return copy;
+    }
+
+    private static bool SameRegistration(SpawnSystem.SpawnData a, SpawnSystem.SpawnData b) =>
+        SpawnFields.All(field => field.Name == nameof(SpawnSystem.SpawnData.m_name)
+            ? (a.m_name ?? "") == (b.m_name ?? "")
+            : MatchesImportField(field, a, b));
+
+    private static IEnumerable<SpawnSystem.SpawnData> IncludeZoneRegistrations(IEnumerable<SpawnSystem.SpawnData> source)
+    {
+        // Some providers mutate a shared zone-template list too. Match one for one
+        // so its rows are not counted twice and distinct day/night rules survive.
+        if (ZoneRegistrations.Count == 0) return source;
+        var result = source.ToList();
+        var native = result.Where(row => row.m_prefab != null).ToLookup(row => row.m_prefab.name, ImportNameComparer);
+        foreach (var group in ZoneRegistrations)
+        {
+            result.AddRange(UncoveredRegistrations(native[group.Key].ToList(), group.Value)
+                .Where(row => row.m_prefab != null));
+        }
+        return result;
+    }
+
+    private static IEnumerable<SpawnSystem.SpawnData> UncoveredRegistrations(
+        List<SpawnSystem.SpawnData> remaining, List<SpawnSystem.SpawnData> observed)
+    {
+        foreach (var row in observed)
+        {
+            int match = remaining.FindIndex(other => SameRegistration(row, other));
+            if (match >= 0) remaining.RemoveAt(match);
+            else yield return row;
+        }
+    }
+
     private static bool TryImportUnconfiguredSpawnPrefabs()
     {
         if (PluginBoundSettings.AutoImportUnconfiguredSpawnPrefabs?.Value != DropNSpawnPlugin.Toggle.On ||
@@ -26,7 +114,7 @@ internal static partial class SpawnSystemManager
                 reload.QueueRuleReload(DropNSpawnPlugin.ReloadDomain.SpawnSystem);
                 return false; // Do not write files against a partially reloaded cfg.
             }
-            var rows = source.Where(row => row.m_prefab != null)
+            var rows = IncludeZoneRegistrations(source).Where(row => row.m_prefab != null)
                 .ToLookup(row => row.m_prefab.name, ImportNameComparer);
             string? message = ReconcilePrefabImport(DropNSpawnPlugin.YamlConfigDirectoryPath, EnumerateOverrideConfigurationPaths,
                 rows.Select(group => group.Key), name => RenderImportGroup(name, rows[name]));
@@ -53,14 +141,13 @@ internal static partial class SpawnSystemManager
             throw new InvalidDataException($"Could not read back generated rules for {name}.");
         // Cold path only. Some native flags have no DNS equivalent; display formatting can also round floats.
         // Test the actual DNS read-back, not just whether a syntactically valid YAML row can be written.
-        var fields = typeof(SpawnSystem.SpawnData).GetFields(BindingFlags.Public | BindingFlags.Instance);
         for (int i = 0; i < originals.Count; i++)
         {
             var entry = parsed.Configuration[i];
             NormalizeEntry(entry);
             var rebuilt = new SpawnSystem.SpawnData();
             string? difference = ApplyEntry(rebuilt, entry, name, applyCustomData: false)
-                ? fields.FirstOrDefault(f => !MatchesImportField(f, originals[i], rebuilt))?.Name
+                ? SpawnFields.FirstOrDefault(f => !MatchesImportField(f, originals[i], rebuilt))?.Name
                 : "unresolved spawn definition";
             if (difference == null) continue;
             DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Did not import '{name}': source row {i + 1} cannot be represented unchanged ({difference}). No rows for this prefab were added.");

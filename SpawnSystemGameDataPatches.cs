@@ -12,14 +12,17 @@ namespace DropNSpawn;
 [HarmonyPriority(Priority.Last)]
 internal static class SpawnSystemAwakePatch
 {
-    private static void Prefix(SpawnSystem __instance)
+    private static void Prefix(SpawnSystem __instance, out HashSet<SpawnSystem.SpawnData>? __state)
     {
         SpawnSystemManager.PreAttachCompiledTableToAwakeningSystem(__instance);
+        __state = SpawnSystemManager.BeforeZoneRegistration(__instance);
     }
 
-    private static void Postfix(SpawnSystem __instance)
+    // Read the rows added by other Awake postfixes before replacing this zone's lists.
+    [HarmonyPriority(Priority.Last)]
+    private static void Postfix(SpawnSystem __instance, HashSet<SpawnSystem.SpawnData>? __state)
     {
-        SpawnSystemManager.OnSpawnSystemAwake(__instance);
+        SpawnSystemManager.OnSpawnSystemAwake(__instance, __state);
     }
 }
 

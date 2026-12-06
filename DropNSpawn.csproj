@@ -495,7 +495,6 @@
         <Compile Include="StandardBaselineDesiredStateCoordinator.cs"/>
         <Compile Include="StandardDomainApplySupport.cs"/>
         <Compile Include="ConfigurationLoadSupport.cs"/>
-        <Compile Include="CreatureManagerSpawnReferenceSupport.cs"/>
         <Compile Include="BiomeResolutionSupport.cs"/>
         <Compile Include="ConditionDialectSupport.cs"/>
         <Compile Include="DropConditions.cs"/>
