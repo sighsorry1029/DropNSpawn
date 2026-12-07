@@ -91,8 +91,8 @@ internal static partial class SpawnSystemManager
             AppendTemplateComment(builder, line);
         }
         AppendTemplateBlankLine(builder);
-        AppendTemplateComment(builder, "Biome-wide interval multipliers belong in DNS_spawnintervals.yml, e.g. 'Meadows: 0.5'.");
-        AppendTemplateComment(builder, "Multi-biome entries are split internally when multipliers differ. Omitted biomes use 1.0.");
+        AppendTemplateComment(builder, "Biome-wide spawn multipliers belong in DNS_spawnsystem.globaltweaks.yml, e.g. 'Meadows: [0.5]'.");
+        AppendTemplateComment(builder, "Unlisted biomes and omitted trailing values follow cfg [5 - World Spawns]. Only different effective values split a row.");
         builder.AppendLine();
 
         bool wroteSection = false;

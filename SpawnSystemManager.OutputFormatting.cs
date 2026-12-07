@@ -56,7 +56,7 @@ internal static partial class SpawnSystemManager
             Level = RangeFormatting.FromReference(data.m_minLevel, data.m_maxLevel, defaults.m_minLevel, defaults.m_maxLevel),
             LevelUpMinCenterDistance = GetReferenceFloatOrNull(data.m_levelUpMinCenterDistance, defaults.m_levelUpMinCenterDistance),
             OverrideLevelUpChance = GetReferenceFloatOrNull(data.m_overrideLevelupChance, defaults.m_overrideLevelupChance),
-            SpawnInterval = GetReferenceFloatOrNull(data.m_spawnInterval, defaults.m_spawnInterval),
+            SpawnInterval = data.m_spawnInterval == defaults.m_spawnInterval ? null : data.m_spawnInterval,
             SpawnChance = GetReferenceFloatOrNull(data.m_spawnChance, defaults.m_spawnChance),
             SpawnRadius = RangeFormatting.FromReference(data.m_spawnRadiusMin, data.m_spawnRadiusMax, defaults.m_spawnRadiusMin, defaults.m_spawnRadiusMax),
             GroupSize = RangeFormatting.FromReference(data.m_groupSizeMin, data.m_groupSizeMax, defaults.m_groupSizeMin, defaults.m_groupSizeMax),

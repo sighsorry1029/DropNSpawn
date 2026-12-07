@@ -65,7 +65,7 @@ internal static partial class Program
         try
         {
             File.WriteAllText(Path.Combine(dir, "DNS_spawnsystem.reference.yml"), day);
-            File.WriteAllText(Path.Combine(dir, "DNS_spawnintervals.yml"), "Meadows: 0.5");
+            File.WriteAllText(Path.Combine(dir, "DNS_spawnsystem.globaltweaks.yml"), "Meadows: [0.5]");
             Import("Gjall");
             Check(!File.Exists(ledger) && !File.Exists(imported), "reference alone cannot preempt initial full-table generation");
             const string off = "# deliberate empty replacement\n[] # keep empty\n";

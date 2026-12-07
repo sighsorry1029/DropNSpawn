@@ -24,10 +24,12 @@ Install **BepInExPack Valheim 5.4.2360** and the same DropNSpawn version on the 
 | --- | --- |
 | Creature loot or drops from objects | [DNS_character.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/override-logic-guide.md#character) · [DNS_object.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/override-logic-guide.md#object) |
 | Fixed spawners and their lifetime spawn limits | [DNS_spawner.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/spawner-domain-guide.md) |
-| Normal world spawns or their intervals by biome | [DNS_spawnsystem.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/spawnsystem-guide.md) · [DNS_spawnintervals.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/spawnsystem-guide.md#interval-multipliers-by-biome) |
+| Normal world spawns and biome multipliers | [DNS_spawnsystem.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/spawnsystem-guide.md) · [DNS_spawnsystem.globaltweaks.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/spawnsystem-guide.md#world-spawn-tweaks-by-biome) |
 | Raids or extra spawns in occupied dungeons | [DNS_events.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/override-logic-guide.md#events) · [DNS_dungeon.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/dungeon-spawns.md) |
 
 A matching custom drop list **replaces** the original loot; it does not just add items. For world spawns, keep every rule you want for each prefab you list. By default, DNS imports original rules only for prefabs missing from all your active world spawn files.
+
+If you used `DNS_spawnintervals.yml`, move its entries to `DNS_spawnsystem.globaltweaks.yml`: write `Meadows: [0.5]` instead of `Meadows: 0.5`. The old file is no longer applied.
 
 ## Compatibility
 

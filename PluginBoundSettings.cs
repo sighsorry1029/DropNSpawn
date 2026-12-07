@@ -17,6 +17,9 @@ internal static class PluginBoundSettings
     internal static ConfigEntry<DropNSpawnPlugin.Toggle>? EnableCharacterOverrides { get; set; }
     internal static ConfigEntry<DropNSpawnPlugin.Toggle>? EnableSpawnerOverrides { get; set; }
     internal static ConfigEntry<DropNSpawnPlugin.Toggle>? EnableSpawnSystemOverrides { get; set; }
+    internal static ConfigEntry<float>? WorldSpawnIntervalMultiplier { get; set; }
+    internal static ConfigEntry<float>? WorldMaxSpawnedMultiplier { get; set; }
+    internal static ConfigEntry<float>? WorldGroupSizeMultiplier { get; set; }
     internal static ConfigEntry<DropNSpawnPlugin.Toggle>? AutoImportUnconfiguredSpawnPrefabs { get; set; }
     internal static ConfigEntry<DropNSpawnPlugin.Toggle>? EnableEventOverrides { get; set; }
     internal static ConfigEntry<DropNSpawnPlugin.Toggle>? DisableGlobalKeySpawnSystemEntriesInLowTierBiomes { get; set; }
@@ -49,6 +52,9 @@ internal static class PluginBoundSettings
         EnableCharacterOverrides = null;
         EnableSpawnerOverrides = null;
         EnableSpawnSystemOverrides = null;
+        WorldSpawnIntervalMultiplier = null;
+        WorldMaxSpawnedMultiplier = null;
+        WorldGroupSizeMultiplier = null;
         AutoImportUnconfiguredSpawnPrefabs = null;
         EnableEventOverrides = null;
         DisableGlobalKeySpawnSystemEntriesInLowTierBiomes = null;

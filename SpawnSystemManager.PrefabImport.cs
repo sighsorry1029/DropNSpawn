@@ -150,7 +150,10 @@ internal static partial class SpawnSystemManager
                 ? SpawnFields.FirstOrDefault(f => !MatchesImportField(f, originals[i], rebuilt))?.Name
                 : "unresolved spawn definition";
             if (difference == null) continue;
-            DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Did not import '{name}': source row {i + 1} cannot be represented unchanged ({difference}). No rows for this prefab were added.");
+            string detail = difference == nameof(SpawnSystem.SpawnData.m_spawnInterval)
+                ? $" Interval: source {FormatSpawnInterval(originals[i].m_spawnInterval)} s, after YAML read-back {FormatSpawnInterval(rebuilt.m_spawnInterval)} s."
+                : "";
+            DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Did not import '{name}': source row {i + 1} cannot be represented unchanged ({difference}). No rows for this prefab were added.{detail}");
             return null;
         }
         return yaml;

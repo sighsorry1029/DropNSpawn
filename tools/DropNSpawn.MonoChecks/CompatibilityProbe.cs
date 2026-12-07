@@ -294,8 +294,8 @@ namespace DropNSpawn.Tests
                 definitionType.GetProperty("SpawnInterval").SetValue(intervalDefinition, 60f);
                 var intervalEntries = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(entryType));
                 intervalEntries.Add(intervalEntry);
-                var intervalPolicy = new Dictionary<Heightmap.Biome, float> { [Heightmap.Biome.Meadows] = 0.5f, [Heightmap.Biome.BlackForest] = 2f };
-                var children = (System.Collections.IList)manager.GetMethod("MaterializeSpawnIntervals", All).Invoke(null, new object[] { intervalEntries, intervalPolicy });
+                var intervalPolicy = new Dictionary<Heightmap.Biome, (float, decimal, decimal)> { [Heightmap.Biome.Meadows] = (0.5f, 1m, 1m), [Heightmap.Biome.BlackForest] = (2f, 1m, 1m) };
+                var children = (System.Collections.IList)manager.GetMethod("MaterializeGlobalTweaks", All).Invoke(null, new object[] { intervalEntries, intervalPolicy, (1f, 1m, 1m) });
                 Array childIds = (Array)timers.GetMethod("CreateIds", All).Invoke(null, new object[] { children });
                 object oldConfiguredIds = configuredIds;
                 configuredIds = Activator.CreateInstance(typeof(HashSet<>).MakeGenericType(idType), new object[] { childIds });

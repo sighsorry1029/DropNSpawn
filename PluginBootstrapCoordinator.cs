@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using BepInEx.Configuration;
 
 namespace DropNSpawn;
 
@@ -29,6 +30,7 @@ internal sealed class PluginBootstrapCoordinator
             BindConfigurationEntries();
             InitializeCoordinators();
             AttachReloadAndManifestHandlers();
+            PathOfValheimanSpawnCompatibility.Initialize(_host.HarmonyInstance);
             InitializeRuntimeSystems();
             ApplyPatchesAndWatchers();
             _host.Config.Save();
@@ -88,7 +90,29 @@ internal sealed class PluginBootstrapCoordinator
             synchronizedSetting: true,
             configManagerOrder: 90);
         EventGlobalConfig.Bind(_host);
+        PluginBoundSettings.WorldSpawnIntervalMultiplier = BindSpawnMultiplier("Spawn interval multiplier", "Scale the time between spawn checks. 0.5 halves the wait; 2 doubles it. Values below 0.01 are ignored. This does not change spawn chance.", 300, new IntervalMultiplierRange());
+        PluginBoundSettings.WorldMaxSpawnedMultiplier = BindSpawnMultiplier("Max spawned multiplier", "Scale each rule's nearby prefab cap. Positive caps round to at least 1; an unlimited cap (0) stays unlimited.", 200);
+        PluginBoundSettings.WorldGroupSizeMultiplier = BindSpawnMultiplier("Group size multiplier", "Scale both ends of the group size range per attempt. Counts round to nearest, halves up, with a minimum of 1.", 100);
         BindDomainConfigurationEntries();
+    }
+
+    private ConfigEntry<float> BindSpawnMultiplier(string key, string description, int order, AcceptableValueRange<float>? range = null) =>
+        _host.BindConfigEntry("5 - World Spawns", key, 1f, new ConfigDescription(description +
+            " Requires Enable SpawnSystem Overrides. DNS_spawnsystem.globaltweaks.yml can replace this multiplier per biome.",
+            range ?? new AcceptableValueRange<float>(0.1f, 10f)), synchronizedSetting: true, configManagerOrder: order);
+
+    private sealed class IntervalMultiplierRange : AcceptableValueRange<float>
+    {
+        public IntervalMultiplierRange() : base((float)SpawnSystemManager.MinimumIntervalMultiplier, 10f) { }
+
+        public override object Clamp(object value)
+        {
+            if ((float)value >= MinValue) return base.Clamp(value);
+            // BepInEx normally substitutes the minimum here, silently selecting the fastest rate.
+            float previous = PluginBoundSettings.WorldSpawnIntervalMultiplier?.Value ?? 1f;
+            DropNSpawnPlugin.DropNSpawnLogger.LogWarning($"Ignored Spawn interval multiplier {value}; minimum is 0.01. Keeping {previous}.");
+            return previous;
+        }
     }
 
     private void BindDomainConfigurationEntries()
@@ -122,8 +146,9 @@ internal sealed class PluginBootstrapCoordinator
             "99 - Domains",
             "Enable SpawnSystem Overrides",
             DropNSpawnPlugin.Toggle.On,
-            "Use DNS YAML for normal world spawns. Off restores the captured spawn lists and disables DNS biome interval multipliers, extended global key checks and natural spawn limit correction. Your YAML files stay on disk.\n" +
+            "Use DNS YAML for normal world spawns. Off restores the captured spawn lists and disables world spawn multipliers (5 - World Spawns and biome YAML), extended global key checks and natural spawn limit correction. Your YAML files stay on disk.\n" +
             "Use Off if Spawn That! or MonsterDB manages world spawns.\n" +
+            "With Path of Valheiman, On suppresses its natural spawn density adjustment; Off allows it. Restart the server and game clients after switching control.\n" +
             "Keep On if DNS manages world spawns alongside Expand World Data. Off does not turn EWD's overlapping spawn feature back on.",
             synchronizedSetting: true,
             configManagerOrder: 300);
@@ -162,6 +187,9 @@ internal sealed class PluginBootstrapCoordinator
         _ = DropNSpawnPlugin.ConfigSync.AddLockingConfigEntry(PluginBoundSettings.ServerConfigLocked!);
         DropNSpawnPlugin.ConfigSync.SourceOfTruthChanged += _host.ReloadCoordinator!.HandleSourceOfTruthChanged;
         _host.ReloadCoordinator.AttachDomainToggleHandlers();
+        PluginBoundSettings.WorldSpawnIntervalMultiplier!.SettingChanged += QueueWorldSpawnReload;
+        PluginBoundSettings.WorldMaxSpawnedMultiplier!.SettingChanged += QueueWorldSpawnReload;
+        PluginBoundSettings.WorldGroupSizeMultiplier!.SettingChanged += QueueWorldSpawnReload;
         PluginBoundSettings.AutoImportUnconfiguredSpawnPrefabs!.SettingChanged += HandleSpawnImportSettingChanged;
         PluginBoundSettings.DisableGlobalKeySpawnSystemEntriesInLowTierBiomes!.SettingChanged += HandleSpawnSystemGlobalFilterSettingChanged;
         PluginManifestCoordinator.AttachRuntimeDomainHandlers();
@@ -173,6 +201,9 @@ internal sealed class PluginBootstrapCoordinator
         {
             DropNSpawnPlugin.ConfigSync.SourceOfTruthChanged -= reloadCoordinator.HandleSourceOfTruthChanged;
             reloadCoordinator.DetachDomainToggleHandlers();
+            PluginBoundSettings.WorldSpawnIntervalMultiplier?.SettingChanged -= QueueWorldSpawnReload;
+            PluginBoundSettings.WorldMaxSpawnedMultiplier?.SettingChanged -= QueueWorldSpawnReload;
+            PluginBoundSettings.WorldGroupSizeMultiplier?.SettingChanged -= QueueWorldSpawnReload;
             PluginBoundSettings.AutoImportUnconfiguredSpawnPrefabs?.SettingChanged -= HandleSpawnImportSettingChanged;
             PluginBoundSettings.DisableGlobalKeySpawnSystemEntriesInLowTierBiomes?.SettingChanged -= HandleSpawnSystemGlobalFilterSettingChanged;
         }
@@ -182,8 +213,14 @@ internal sealed class PluginBootstrapCoordinator
 
     private static void HandleSpawnImportSettingChanged(object? sender, EventArgs e)
     {
-        if (PluginBoundSettings.AutoImportUnconfiguredSpawnPrefabs?.Value == DropNSpawnPlugin.Toggle.On &&
-            DropNSpawnPlugin.IsRuntimeServer() && DropNSpawnPlugin.IsSourceOfTruth)
+        if (PluginBoundSettings.AutoImportUnconfiguredSpawnPrefabs?.Value == DropNSpawnPlugin.Toggle.On)
+            QueueWorldSpawnReload(sender, e);
+    }
+
+    private static void QueueWorldSpawnReload(object? sender, EventArgs e)
+    {
+        // Debounced even for Config.Reload(): read the final three settings together, on the authority only.
+        if (DropNSpawnPlugin.IsSourceOfTruth && DropNSpawnPlugin.IsRuntimeServer())
             DropNSpawnPlugin.Instance?.ReloadCoordinator?.QueueRuleReload(DropNSpawnPlugin.ReloadDomain.SpawnSystem);
     }
 

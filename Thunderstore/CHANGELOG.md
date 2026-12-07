@@ -1,3 +1,11 @@
+## 1.5.0 — World spawn multipliers and Path of Valheiman compatibility
+
+- **Upgrade:** Move any rules from `DNS_spawnintervals.yml` to `DNS_spawnsystem.globaltweaks.yml`. For example, `Meadows: 0.5` becomes `Meadows: [0.5]`. The old file is left untouched but no longer applied. Update the server and clients together.
+- Set default multipliers for the interval between normal world spawn checks, the nearby creature cap and group size under **5 - World Spawns**. All default to 1. The interval multiplier now accepts values down to 0.01 in both cfg and YAML. Invalid biome tweaks leave the last accepted rules active.
+- Override the defaults per biome with `[spawnInterval, maxSpawned, groupSize]`. For example, `BlackForest: [0.5, 2]` halves the wait and doubles the cap; group size still follows the cfg. Registered EWD custom biomes are supported. The new file starts with commented examples only. These multipliers do not affect raids, dungeons, fixed spawners or EWD's separate AltBiome spawn lists.
+- With **Enable SpawnSystem Overrides** on, DNS prevents Path of Valheiman from applying its natural spawn density adjustment to live rows, references and newly generated overrides or imports. Turn the switch off to let PoV manage density. Restart the server and clients after switching; existing YAML is not rewritten.
+- Preserve fractional spawn intervals when exporting and importing world spawn rules. Modded prefabs are no longer skipped just because writing and reading their interval rounded it to a different value.
+
 ## 1.4.15 — Preserve world spawns from Bestiary and Monstrum
 
 - Fixed missing normal world spawns when other mods add creatures during zone startup. With auto-import enabled, the host now adds missing prefabs to `DNS_spawnsystem_imported.yml` after the first zones load.

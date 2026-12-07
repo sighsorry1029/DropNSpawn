@@ -22,6 +22,10 @@ Some mods, including Bestiary and Monstrum, add normal spawn rules during zone s
 
 The capture covers new row objects. A mod that edits an existing row in place, registers after that postfix or uses a separate spawning system can fall outside this check. A reference row describes the source. The active YAML still determines what runs with overrides enabled. Imported rules become ordinary editable overrides. If you change the original mod settings later, remove all active rows for the affected prefab and reload to import the current observed group. Restart the world first if the provider only registers on zone startup.
 
+**Path of Valheiman:** With **Enable SpawnSystem Overrides = On**, DNS skips PoV's natural spawn density adjustment, including its Mistlands group-size bonus. The reference, initial override, new imports and live spawns use values without that adjustment. PoV features that read the resulting cap, such as BlightMist, see the unadjusted cap. Fixed spawners and other mods' spawn edits are not blocked by this integration.
+
+With the DNS switch **Off**, PoV runs its density adjustment normally. No PoV setting is edited. Switching affects future calls only: restart the server and clients (or the game in single player) for a clean handover. Existing overrides and imports are not rewritten. If DNS cannot recognize PoV's density method, it warns and leaves PoV alone.
+
 For example, if the source has day and night rules for `Gjall` but your YAML keeps only the day rule, DNS does not add the night rule. If you delete or comment out **every** Gjall row, including those in the imported file, both source rules return on the next check. To exclude Gjall entirely, keep a single `prefab: Gjall` row with `enabled: false` and no other enabled Gjall rows. To manage a strict whitelist instead, turn auto-import **Off**. It does not remove previously imported rows.
 
 You can edit imported rows or move them into another active file. DNS reuses the same imported file (including an existing `.yaml` version); it never creates a numbered copy or deletes rules when a mod disappears. Keep the generated header and block-style YAML list so DNS can safely append without rewriting your comments.
@@ -34,31 +38,35 @@ If DNS cannot read the active spawn files safely, it defers the import. If a pre
 
 This can prevent progression-unlocked creatures from appearing in earlier biomes, but it is not a night-only filter or a universal creature blacklist. Rules without that global-key requirement, raids, local spawners, dungeon rules and separate AltBiome lists are not disabled by this option. Change the server setting and use matching DNS builds on clients.
 
-## Interval multipliers by biome
+## World spawn tweaks by biome
 
-Edit `DNS_spawnintervals.yml` beside your other DNS YAML files. In a newly generated file, remove the `{}` line and uncomment or add only the entries you want to change. For example:
+For server-wide defaults, open **5 - World Spawns** in the cfg. **Spawn interval multiplier** accepts 0.01–10; **Max spawned multiplier** and **Group size multiplier** accept 0.1–10. All default to 1. A cfg interval multiplier below 0.01 is ignored with a warning: the previous value is kept (1 at startup). Changing a default updates normal world spawns without editing any YAML. Requires **Enable SpawnSystem Overrides**.
+
+For exceptions, edit `DNS_spawnsystem.globaltweaks.yml`. New files contain only comments: uncomment a biome example or add your own. If an older file has a standalone `{}` line, replace that line with your entries.
+
+Write one to three positive numbers in order: **[spawnInterval, maxSpawned, groupSize]**. Each number **replaces** that cfg multiplier; unlisted biomes and omitted trailing values still follow the cfg. You cannot skip a slot with `null`. To set group size, also specify interval and cap; use `1` to keep a base value unscaled, not to inherit the cfg.
 
 ```yaml
-Meadows: 0.5
-BlackForest: 2.0
-# MyCustomBiome: 0.75
+Meadows: [0.5]           # Half the wait; cap and group size follow the cfg
+BlackForest: [0.5, 2]    # Half the wait, double the cap; group size follows the cfg
+MyCustomBiome: [1, 1, 2] # Keep the base interval and cap, double the group size
 ```
 
-These multipliers apply to the base `spawnInterval` of normal SpawnSystem rules across all loaded files. Smaller values mean more frequent checks, not guaranteed spawns.
+These are multipliers on the **loaded override values**, including imported rules, not on a presumed vanilla value. For example, with a cfg group multiplier of 1, a BlackForest rule with a 60-second interval, a cap of 3 and a group of 1–2 becomes **30 seconds, 6, 1–2** with the second example. Neither the source YAML nor the reference is rewritten. Reloading does not apply the multipliers a second time.
 
-A 60-second rule covering Meadows and BlackForest becomes a 30-second Meadows rule and a 120-second BlackForest rule internally. Biomes with equal multipliers stay grouped. Other conditions, names and prefab limits remain unchanged. A mixed-biome zone can run both timers; this is different from speeding up one shared timer.
+Biomes stay in the same rule if the final interval, cap and both group sizes match, even if their multipliers differ. Otherwise DNS splits the rule internally: a mixed-biome zone can run separate timers, but both still count nearby instances of the same prefab. Spawn chance is unchanged.
 
-- Omitted biomes use `1.0`. An empty mapping (`{}`), empty file or missing file applies no scaling.
-- Multipliers must be finite and greater than zero. `0` is invalid; it does not disable spawning.
-- Decimal seconds are preserved: `36 × 0.1 = 3.6`. The minimum effective interval is 0.01 seconds.
+- A comments-only file, empty file, empty mapping (`{}`) or missing file uses the cfg defaults everywhere.
+- The YAML interval multiplier must be at least `0.01`; a smaller value rejects the reload instead of being rounded up. The cap and group multipliers can be any positive representable decimal. `0` does not disable spawning.
+- Decimal seconds are preserved: `36 × 0.1 = 3.6`. The minimum effective interval is 0.01 seconds. Shorter intervals mean more checks, not guaranteed spawns.
+- Counts round to the nearest integer, with halves rounded up; positive counts stay at least 1. An unlimited cap (0) stays unlimited. The group multiplier scales both ends of the range. The cap can still limit the number spawned in one attempt.
 - Vanilla keys: `Meadows`, `BlackForest`, `Swamp`, `Ocean`, `Mountain`, `Plains`, `Mistlands`, `AshLands`, `DeepNorth`.
 - For an Expand World Data custom biome, replace `MyCustomBiome` with its registered name on the server. Use one biome name per key, not `All`, `Land`, `None` or numeric masks.
-- Use only one policy file: `DNS_spawnintervals.yml` or `DNS_spawnintervals.yaml`.
-- Duplicate aliases, unresolved names after biome registration, invalid values and overflowing intervals reject the reload.
+- Use only one `DNS_spawnsystem.globaltweaks.yml` (or `.yaml`), including subfolders. Use brackets even for one multiplier. Invalid tuples, duplicate biomes or aliases, unregistered biomes and overflowing results reject the reload.
 
 The server applies scaling once and sends effective rules to clients. Raids, dungeon rules, SpawnArea, CreatureSpawner and EWD's separate AltBiome lists are unaffected. Generated references show source values, not the expanded rules.
 
-The old per-file `- spawnIntervalMultiplier: ...` header is no longer supported. Remove it manually; leaving it in a file rejects the reload. For exceptions that previously depended on separate files, adjust the individual rules' base intervals. There is no automatic migration.
+**Upgrading from DNS_spawnintervals.yml:** copy each entry manually: `Meadows: 0.5` becomes `Meadows: [0.5]` in the new file. DNS leaves the old file untouched and warns if it contains settings, but never applies both files. The older per-file `- spawnIntervalMultiplier: ...` header inside a spawn list still rejects the reload.
 
 ## Spawn limits
 
@@ -74,7 +82,7 @@ DNS assigns internal content-based timer IDs. You do not need a unique `name` or
 
 - Reordering rows or moving them between files preserves timers if their parsed settings stay the same.
 - New or edited rules use the game's first-check timing, without an extra full-interval wait. Existing saved timers keep their progress.
-- Changing a biome multiplier or the resulting split groups changes the affected timer IDs, like editing the underlying rule.
+- Changing effective values or the resulting biome groups can change the affected timer IDs, like editing the underlying rule. Multipliers that round to the original values do not reset timers.
 - Timers are stored together; retired records are removed as the owning zones are processed.
 - Older native timer keys are not migrated or deleted. Existing save warnings about those keys can remain.
 

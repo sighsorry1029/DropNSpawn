@@ -18,6 +18,7 @@ Edit the existing values under `99 - Domains` in `BepInEx/config/sighsorry.DropN
 | Drop That! | Chest or other object loot | `Enable Object Overrides = Off` |
 | [Spawn That!](https://asharppen.github.io/Valheim.SpawnThat/configs/general/overview.html) | Normal world spawns | `Enable SpawnSystem Overrides = Off` |
 | Spawn That! | Local spawners or SpawnArea | `Enable Spawner Overrides = Off` |
+| Path of Valheiman | Natural world spawn density | `Enable SpawnSystem Overrides = On`: DNS controls density. `Off`: let PoV apply its density setting. Restart after switching; [details](spawnsystem-guide.md#world-spawn-tweaks-by-biome). |
 | Expand World Data | World generation, custom biomes and AltBiome lists alongside DNS | Keep the DNS domains you use on; see below |
 | Custom Raids | Raid definitions or scheduling | `Enable Event Overrides = Off`, plus the event settings below |
 
@@ -33,7 +34,7 @@ EWD is optional. When both mods are installed, use DNS YAML for normal world spa
 
 **Turning a DNS domain off does not turn the matching EWD feature back on.** You do not need to disable DNS domains merely because EWD is installed.
 
-EWD continues to manage world generation, custom biomes and separate AltBiome spawn lists. Supported AltBiome spawn payloads such as `data`, `fields`, `objects` and `faction` remain available; EWD per-spawn `drops` are not retained by this integration. DNS biome interval multipliers do not change these separate AltBiome lists.
+EWD continues to manage world generation, custom biomes and separate AltBiome spawn lists. Supported AltBiome spawn payloads such as `data`, `fields`, `objects` and `faction` remain available; EWD per-spawn `drops` are not retained by this integration. DNS biome spawn multipliers do not change these separate AltBiome lists.
 
 Compatible EWD builds also provide DNS spawn `data`/`fields`/`objects`, event `startCommands`/`endCommands` and custom biome names. Without EWD, nonempty extension settings reject the affected configuration update and keep the last accepted configuration; they are not silently ignored. Empty extension fields are allowed. Basic DNS features and native faction overrides work without EWD.
 

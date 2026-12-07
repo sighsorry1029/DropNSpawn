@@ -54,9 +54,10 @@ internal static class ConfigurationLoadSupport
         return documents;
     }
 
-    internal static string BuildLocalPayload(IEnumerable<LocalYamlDocument> documents)
+    internal static string BuildLocalPayload(IEnumerable<LocalYamlDocument> documents, string? configKey = null)
     {
         StringBuilder payload = new();
+        if (configKey != null) payload.Append("cfg: ").AppendLine(configKey);
         foreach (LocalYamlDocument document in documents)
         {
             payload.Append(">>> ").Append(document.Path).AppendLine();

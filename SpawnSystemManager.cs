@@ -272,7 +272,8 @@ internal static partial class SpawnSystemManager
                 OnSourceOfTruthPayloadUnchanged,
                 PublishSyncedConfigurationOrDeferLocked,
                 CanStrictlyValidateLocalConfigurationNow,
-                StrictValidateLocalConfiguration),
+                StrictValidateLocalConfiguration,
+                GlobalTweakConfigKey),
             new DomainSyncHooks<SpawnSystemConfigurationEntry, SyncedSpawnSystemConfigurationState>(
                 (out List<SpawnSystemConfigurationEntry> configuration, out string payloadToken) =>
                     ConfigurationDomainHost.TryGetSyncedEntries(
@@ -293,7 +294,7 @@ internal static partial class SpawnSystemManager
     internal static bool ShouldReloadForPath(string? path)
     {
         return PluginSettingsFacade.IsEligibleOverrideConfigurationPath(path) &&
-               (IsOverrideConfigurationFileName(Path.GetFileName(path ?? "")) || IsSpawnIntervalsPath(path));
+               (IsOverrideConfigurationFileName(Path.GetFileName(path ?? "")) || IsTweakInput(path));
     }
 
     private static bool ShouldApplyLocally()
@@ -547,7 +548,7 @@ internal static partial class SpawnSystemManager
 
     private static void HandleSourceOfTruthGameDataReady()
     {
-        EnsureSpawnIntervalsFileExists();
+        EnsureGlobalTweaksFileExists();
         LoadConfiguration();
         EnsureReferenceArtifactsUpToDate();
     }
@@ -658,7 +659,7 @@ internal static partial class SpawnSystemManager
             }
             if (paths.Count == 0)
             {
-                // No table yet is not an intentional empty table. In particular, an intervals
+                // No table yet is not an intentional empty table. In particular, a tweaks
                 // document alone must never create, publish or attach an empty replacement.
                 if (_primaryWriteError != null && RuntimeState.ConfigurationReady &&
                     _lastAppliedGameDataSignature is int applied && applied != 0 && applied == ComputeGameDataSignature())
@@ -677,7 +678,7 @@ internal static partial class SpawnSystemManager
             }
             _primaryWriteError = null;
             _waitingForPrimaryOverride = false;
-            paths.AddRange(EnumerateSpawnIntervalsPaths());
+            paths.AddRange(EnumerateTweakInputs());
             ConfigurationRuntime.ReloadSourceOfTruth(paths);
             return;
         }
@@ -761,18 +762,18 @@ internal static partial class SpawnSystemManager
         List<ConfigurationLoadSupport.LocalYamlDocument> documents)
     {
         LocalLoadResult<SpawnSystemConfigurationEntry> result = ConfigurationLoadSupport.ParseLocalConfigurationDocuments(
-            documents.Where(document => !IsSpawnIntervalsPath(document.Path)).ToList(),
+            documents.Where(document => !IsTweakInput(document.Path)).ToList(),
             ParseConfiguration,
             (configuration, path, _) => CloneAndNormalizeConfigurationEntries(configuration, path),
             FormatYamlExceptionLocation,
             "Spawnsystem authoritative YAML must use a root list of entries like '- prefab: Fox'.");
-        ApplyLocalSpawnIntervals(result, documents.Where(document => IsSpawnIntervalsPath(document.Path)).ToList());
+        ApplyLocalGlobalTweaks(result, documents.Where(document => IsTweakInput(document.Path)).ToList());
         return result;
     }
 
     private static bool CanStrictlyValidateLocalConfigurationNow(IEnumerable<SpawnSystemConfigurationEntry> configuration)
     {
-        return configuration is not WaitingForIntervalBiomes && ZNetScene.instance != null &&
+        return configuration is not WaitingForTweakBiomes && ZNetScene.instance != null &&
                ObjectDB.instance != null &&
                !ShouldDeferForExpandWorldDataBiomeReady(configuration);
     }
@@ -846,8 +847,9 @@ internal static partial class SpawnSystemManager
     private static void LogPartiallyAcceptedLocalConfiguration(int totalEntries, int acceptedEntries, IEnumerable<string> warnings)
     {
         int skippedEntries = Math.Max(0, totalEntries - acceptedEntries);
-        DropNSpawnPlugin.DropNSpawnLogger.LogWarning(
-            $"Skipped {skippedEntries.ToString(CultureInfo.InvariantCulture)} invalid spawnsystem entr{(skippedEntries == 1 ? "y" : "ies")} and kept {acceptedEntries.ToString(CultureInfo.InvariantCulture)} valid entr{(acceptedEntries == 1 ? "y" : "ies")}.");
+        if (skippedEntries > 0)
+            DropNSpawnPlugin.DropNSpawnLogger.LogWarning(
+                $"Skipped {skippedEntries.ToString(CultureInfo.InvariantCulture)} invalid spawnsystem entr{(skippedEntries == 1 ? "y" : "ies")} and kept {acceptedEntries.ToString(CultureInfo.InvariantCulture)} valid entr{(acceptedEntries == 1 ? "y" : "ies")}.");
         foreach (string warning in warnings
                      .Where(message => !string.IsNullOrWhiteSpace(message))
                      .Distinct(StringComparer.OrdinalIgnoreCase))
@@ -1000,7 +1002,7 @@ internal static partial class SpawnSystemManager
                     string.Equals(key.Value, SpawnIntervalMultiplierHeaderKey, StringComparison.OrdinalIgnoreCase)))
             {
                 throw new YamlException(mappingNode.Start, mappingNode.End,
-                    $"'{SpawnIntervalMultiplierHeaderKey}' is no longer supported. Remove the header and configure biome multipliers in DNS_spawnintervals.yml instead.");
+                    $"'{SpawnIntervalMultiplierHeaderKey}' is no longer supported. Remove the header and configure biome multipliers in DNS_spawnsystem.globaltweaks.yml instead.");
             }
 
             if (index == 0 &&

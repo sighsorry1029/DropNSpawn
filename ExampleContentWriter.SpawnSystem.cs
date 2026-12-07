@@ -5,8 +5,8 @@ internal static partial class ExampleContentWriter
     private const string SpawnSystemContent = @"# SpawnSystem-domain coexistence samples.
 # Safe here as a .sample.yml file. Copy rows into DNS_spawnsystem.yml one by one.
 # IMPORTANT: spawnsystem overrides replace the live world spawn table with the rows you load.
-# Biome-wide interval multipliers go in DNS_spawnintervals.yml (e.g. Meadows: 0.5).
-# Different biome multipliers split a row internally; equal multipliers remain grouped.
+# Biome-wide spawn multipliers go in DNS_spawnsystem.globaltweaks.yml (e.g. Meadows: [0.5]).
+# Unlisted biomes and omitted trailing values follow cfg [5 - World Spawns]. Only different effective values split a row.
 
 - prefab: Boar
   enabled: true

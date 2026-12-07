@@ -13,14 +13,15 @@ internal static partial class Program
             AppContext.BaseDirectory, mod.SearchPaths[0], null);
         Type manager = mod.Type("SpawnSystemManager"), entryType = mod.Type("CanonicalSpawnSystemEntry");
         string configRoot = (string)mod.Type("DropNSpawnPlugin").GetProperty("YamlConfigDirectoryPath", All)!.GetValue(null)!;
-        Check((bool)Invoke(manager, null, "ShouldReloadForPath", Path.Combine(configRoot, "DNS_spawnintervals.yml"))! &&
-            (bool)Invoke(manager, null, "ShouldReloadForPath", Path.Combine(configRoot, "sub", "DNS_spawnintervals.yaml"))! &&
-            !(bool)Invoke(manager, null, "ShouldReloadForPath", Path.Combine(configRoot, "DNS_spawnintervals.sample.yml"))!,
+        Check((bool)Invoke(manager, null, "ShouldReloadForPath", Path.Combine(configRoot, "DNS_spawnsystem.globaltweaks.yml"))! &&
+            (bool)Invoke(manager, null, "ShouldReloadForPath", Path.Combine(configRoot, "sub", "DNS_spawnsystem.globaltweaks.yaml"))! &&
+            !(bool)Invoke(manager, null, "ShouldReloadForPath", Path.Combine(configRoot, "DNS_spawnsystem.globaltweaks.sample.yml"))!,
             "existing SpawnSystem watcher accepts policy extensions/subfolders but excludes samples");
         Type timers = mod.Type("SpawnSystemTimers"), biomes = mod.Type("BiomeResolutionSupport");
         Type biome = mod.LoadGameAssembly("assembly_valheim").GetType("Heightmap+Biome", true)!;
-        object Policy(string text) => Invoke(manager, null, "ParseSpawnIntervals", text)!;
-        object Resolved(string text) => Invoke(manager, null, "ResolveSpawnIntervals", Policy(text))!;
+        var global = (Interval: 1f, Cap: 1m, Group: 1m);
+        object Policy(string text) => Invoke(manager, null, "ParseGlobalTweaks", text, global)!;
+        object Resolved(string text) => Invoke(manager, null, "ResolveGlobalTweaks", Policy(text))!;
         object Entry(string names = "Meadows,BlackForest", float seconds = 60) => JsonSerializer.Deserialize(JsonSerializer.Serialize(new
         {
             Prefab = "Wolf", SourcePath = "DNS_spawnsystem.yml", SourceLine = 4,
@@ -28,7 +29,7 @@ internal static partial class Program
                 Biomes = names.Split(','), MaxSpawned = 3, SpawnChance = 25,
                 Fields = new { health = "40" }, Objects = new[] { "Wood,0,0,0,1" }, Faction = "ForestMonsters" }
         }), entryType, JsonOptions)!;
-        IList Expand(object entry, string policy) => (IList)Invoke(manager, null, "MaterializeSpawnIntervals", ListOf(entryType, entry), Resolved(policy))!;
+        IList Expand(object entry, string policy) => (IList)Invoke(manager, null, "MaterializeGlobalTweaks", ListOf(entryType, entry), Resolved(policy), global)!;
         object Spawn(object entry) => Property(entry, "SpawnSystem")!;
         float Interval(object entry) => (float)Property(Spawn(entry), "SpawnInterval")!;
         string Names(object entry) => string.Join(",", (IEnumerable<string>)Property(Spawn(entry), "Biomes")!);
@@ -40,7 +41,7 @@ internal static partial class Program
         }
 
         object original = Entry();
-        IList split = Expand(original, "Meadows: 0.5\nBlackForest: 2");
+        IList split = Expand(original, "Meadows: [0.5]\nBlackForest: [2]");
         Check(split.Count == 2 && Interval(split[0]!) == 30 && Names(split[0]!) == "Meadows" &&
             Interval(split[1]!) == 120 && Names(split[1]!) == "BlackForest", "biome policy: disjoint 30/120-second rows cover exactly the source mask");
         Check(Interval(original) == 60 && Names(original) == "Meadows,BlackForest", "biome policy: original base row remains unchanged");
@@ -58,32 +59,52 @@ internal static partial class Program
         foreach (string names in new[] { "Swamp", "UnknownFixtureBiome" })
         {
             object unchanged = Entry(names);
-            object emitted = Expand(unchanged, "Meadows: 2")[0]!;
+            object emitted = Expand(unchanged, "Meadows: [2]")[0]!;
             SetProperty(emitted, "RuleId", "new-id");
             ((IList)Property(Spawn(emitted), "Objects")!).Clear();
             Check(!Equals(Property(unchanged, "RuleId"), "new-id") && Interval(emitted) == 60 &&
                   Names(emitted) == names && ((IList)Property(Spawn(unchanged), "Objects")!).Count == 1,
                 "unaffected and unresolvable rows remain detached during normalization: " + names);
         }
-        IList grouped = Expand(original, "Meadows: 2\nBlackForest: 2");
+        IList grouped = Expand(original, "Meadows: [2]\nBlackForest: [2]");
         Check(grouped.Count == 1 && Interval(grouped[0]!) == 120 && Names(grouped[0]!) == Names(original), "equal multipliers keep the original biome representation");
-        IList withDefault = Expand(original, "Meadows: 0.5");
+        IList withDefault = Expand(original, "Meadows: [0.5]");
         Check(withDefault.Count == 2 && Interval(withDefault[1]!) == 60, "unspecified biome multiplier is one");
-        Check(Math.Abs(Interval(Expand(Entry("Meadows", 36), "Meadows: 0.1")[0]!) - 3.6f) < 0.00001,
+        Check(Math.Abs(Interval(Expand(Entry("Meadows", 36), "Meadows: [0.1]")[0]!) - 3.6f) < 0.00001,
             "decimal intervals are not rounded to whole seconds");
-        Check(Interval(Expand(Entry("Meadows", 1), "Meadows: 0.00001")[0]!) == 0.01f, "effective interval retains the native DNS floor");
-        foreach (string policy in new[] { "", "{}", "Meadows: 1\nBlackForest: 1", "Swamp: 2" })
+        Check(Interval(Expand(Entry("Meadows", 3000), "Meadows: [0.01]")[0]!) == 30f,
+            "minimum interval multiplier is accepted, not a fixed interval in seconds");
+        Check(Interval(Expand(Entry("Meadows", 0.5f), "Meadows: [0.01]")[0]!) == 0.01f, "effective interval retains the separate DNS floor in seconds");
+        foreach (string policy in new[] { "", "{}", "Meadows: [1]\nBlackForest: [1]", "Swamp: [2]" })
             Check(Ids(Expand(original, policy)).Cast<object>().SequenceEqual(Ids(ListOf(entryType, original)).Cast<object>()),
                 "no-effect policy preserves timer IDs: " + policy);
-        Check(Ids(split).Cast<object>().SequenceEqual(Ids(Expand(original, "BlackForest: 2\nMeadows: 0.5")).Cast<object>()),
+        Check(Ids(split).Cast<object>().SequenceEqual(Ids(Expand(original, "BlackForest: [2]\nMeadows: [0.5]")).Cast<object>()),
             "policy key order and repeated loading do not change timers or accumulate multiplication");
-        Reject(() => Expand(Entry("Meadows", float.MaxValue), "Meadows: 2"), "overflow rejects policy application");
-        foreach (string invalid in new[] { "Meadows: 0", "Meadows: -1", "Meadows: .nan", "Meadows: .inf", "Meadows: null",
-                     "Meadows: 1\nmeadows: 2", "Meadows: 1\nMeadows: 2", "All: 1", "None: 1", "Land: 1", "1: 2",
-                     "'Meadows, BlackForest': 2", "- Meadows: 1", "Meadows: 1\n---\nSwamp: 2", "Meadows: []" })
+        Reject(() => Expand(Entry("Meadows", float.MaxValue), "Meadows: [2]"), "overflow rejects policy application");
+        foreach (string invalid in new[] { "Meadows: [0]", "Meadows: [-1]", "Meadows: [0.005]", "Meadows: [0.0099999999]", "Meadows: [.nan]", "Meadows: [.inf]", "Meadows: ['null']",
+                     "Meadows: [null]", "Meadows: [null, 2]", "Meadows: [0.5, null, 2]", "Meadows: [0.5, 2, null]", "Meadows: [0.5, ~]",
+                     "Meadows: [1]\nmeadows: [2]", "Meadows: [1]\nMeadows: [2]", "All: [1]", "None: [1]", "Land: [1]", "1: [2]",
+                     "'Meadows, BlackForest': [2]", "- Meadows: [1]", "Meadows: [1]\n---\nSwamp: [2]", "Meadows: []",
+                     "Meadows: 0.5", "Meadows: 0.5, 2, 2", "Meadows: [1, 1, 1, 1]", "Meadows: [1, 0]",
+                     "Meadows: [1, 1, -1]", "Meadows: [1, [2], 2]", "Meadows: [1, .inf]", "Meadows:\n  - 1" })
             Reject(() => Policy(invalid), "invalid biome policy rejected: " + invalid);
-        Reject(() => Resolved("BlackForest: 1\nBlack Forest: 2"), "duplicate aliases reject rather than last-key-wins");
-        Reject(() => Resolved("UnregisteredFixtureBiome: 1"), "unknown biome rejected after registration");
+        Reject(() => Resolved("BlackForest: [1]\nBlack Forest: [2]"), "duplicate aliases reject rather than last-key-wins");
+        Reject(() => Resolved("UnregisteredFixtureBiome: [1]"), "unknown biome rejected after registration");
+
+        global = (0.75f, 2m, 1.5m);
+        IList inherited = Expand(original, "Meadows: [0.5, 1]");
+        Check(inherited.Count == 2 && Interval(inherited.Cast<object>().Single(r => Names(r) == "Meadows")) == 30 &&
+            Interval(inherited.Cast<object>().Single(r => Names(r) == "BlackForest")) == 45 &&
+            inherited.Cast<object>().All(r => (int)Property(Spawn(r), "GroupSizeMax")! == 2) &&
+            (int)Property(Spawn(inherited.Cast<object>().Single(r => Names(r) == "BlackForest")), "MaxSpawned")! == 6 &&
+            (int)Property(Spawn(inherited.Cast<object>().Single(r => Names(r) == "Meadows")), "MaxSpawned")! == 3,
+            "two numbers replace interval and cap only; missing biome and trailing group follow the cfg");
+        IList emptyPolicy = Expand(original, "{}");
+        Check(emptyPolicy.Count == 1 && Interval(emptyPolicy[0]!) == 45, "empty policy still applies global defaults without extra timers");
+        var intervalOnly = Expand(Entry("Meadows"), "Meadows: [0.5]")[0]!;
+        Check(Interval(intervalOnly) == 30 && (int)Property(Spawn(intervalOnly), "MaxSpawned")! == 6 &&
+            (int)Property(Spawn(intervalOnly), "GroupSizeMax")! == 2, "one number replaces interval; cap and group follow the cfg");
+        global = (1f, 1m, 1m);
 
         // Supply registered names through the existing resolver, not a separate policy-only lookup.
         IDictionary lookup = (IDictionary)biomes.GetField("VanillaBiomeLookup", All)!.GetValue(null)!;
@@ -92,10 +113,10 @@ internal static partial class Program
         try
         {
             object customEntry = Entry("FixtureCustomBiome,Meadows");
-            IList customRows = Expand(customEntry, "FixtureCustomBiome: 2\nMeadows: 0.5");
+            IList customRows = Expand(customEntry, "FixtureCustomBiome: [2]\nMeadows: [0.5]");
             Check(customRows.Count == 2 && Interval(customRows[1]!) == 120,
                 "registered custom biome name participates in the same policy resolver");
-            IList allRows = Expand(Entry("All,FixtureCustomBiome"), "FixtureCustomBiome: 2");
+            IList allRows = Expand(Entry("All,FixtureCustomBiome"), "FixtureCustomBiome: [2]");
             Check(allRows.Count == 2 && !Names(allRows[0]!).Split(',').Contains("All"),
                 "vanilla-all child never re-emits All, which would widen to custom biomes during strict validation");
             Invoke(manager, null, "RefreshResolvedBiomeMasksForConfiguration", allRows);
@@ -117,11 +138,11 @@ internal static partial class Program
             forward.Add(actualName.ToLowerInvariant(), bitA); reverse.Add(bitA, actualName);
             try
             {
-                IList first = Expand(Entry("All"), actualName + ": 2");
+                IList first = Expand(Entry("All"), actualName + ": [2]");
                 Check(first.Count == 2 && Names(first[1]!) == actualName,
                     "actual EWD name/display APIs expand All into disjoint named custom and vanilla groups");
                 reverse.Remove(bitA); reverse.Add(bitB, actualName); forward[actualName.ToLowerInvariant()] = bitB;
-                IList moved = Expand(Entry("All"), actualName + ": 2");
+                IList moved = Expand(Entry("All"), actualName + ": [2]");
                 Check(Ids(first).Cast<object>().SequenceEqual(Ids(moved).Cast<object>()) &&
                     Convert.ToInt32(Property(Spawn(moved[1]!), "ResolvedBiomeMask")) == (1 << 26),
                     "actual EWD registry bit reallocation preserves child timer identities and refreshes masks");
@@ -158,10 +179,46 @@ internal static partial class Program
             return Invoke(manager, null, "ParseLocalConfigurationDocuments", docs)!;
         }
         string rowsYaml = "- prefab: Wolf\n  spawnSystem:\n    spawnInterval: 60\n    biomes: [Meadows, BlackForest]\n";
-        object accepted = ParseDocuments(("DNS_spawnsystem.yml", rowsYaml), ("DNS_spawnintervals.yml", "Meadows: 0.5\nBlackForest: 2"));
+        const string tweaksFile = "DNS_spawnsystem.globaltweaks.yml", oldFile = "DNS_spawnintervals.yml";
+        string amountsYaml = rowsYaml + "    maxSpawned: 3\n    groupSize: 1~5\n    spawnChance: 17\n";
+        IList Rows(string yaml, string tweaks)
+        {
+            object load = ParseDocuments(("DNS_spawnsystem.yml", yaml), (tweaksFile, tweaks));
+            Check(((IList)Property(load, "Errors")!).Count == 0, "valid tweak input: " + tweaks);
+            return (IList)Property(load, "Entries")!;
+        }
+        (int Cap, int Min, int Max) Counts(object row) =>
+            ((int)Property(Spawn(row), "MaxSpawned")!, (int)Property(Spawn(row), "GroupSizeMin")!, (int)Property(Spawn(row), "GroupSizeMax")!);
+        IList scaled = Rows(amountsYaml, "Meadows: [0.5, 1.5, 1.3]");
+        Check(scaled.Count == 2 && Names(scaled[0]!) == "Meadows" && Interval(scaled[0]!) == 30 && Counts(scaled[0]!) == (5, 1, 7) &&
+            Counts(scaled[1]!) == (3, 1, 5) && (float)Property(Spawn(scaled[0]!), "SpawnChance")! == 17, "tuple scales one biome only, decimal .5 rounds up; chance stays unchanged");
+        var wire = (IList)Call(schema, "DeserializeEntries", (byte[])Call(schema, "SerializeEntries", scaled)!)!;
+        var client = (IList)Invoke(manager, null, "NormalizeOwnedConfigurationEntries", wire, "ServerSync:fixture")!;
+        Check(Counts(client[0]!) == Counts(scaled[0]!) && Interval(client[0]!) == 30, "effective count range survives wire and client normalization once");
+        IList baseRows = Rows(amountsYaml, "{}");
+        IList roundedSame = Rows(amountsYaml, "Meadows: [1, 1.1, 1.01]");
+        Check(roundedSame.Count == 1 && Ids(baseRows).Cast<object>().SequenceEqual(Ids(roundedSame).Cast<object>()),
+            "different factors rounding to the unchanged tuple preserve one row and its timer");
+        IList roundedTogether = Rows(amountsYaml, "Meadows: [1, 2]\nBlackForest: [1, 2.01]");
+        Check(roundedTogether.Count == 1 && Counts(roundedTogether[0]!) == (6, 1, 5), "different factors yielding the same changed cap share a timer");
+        Check(Rows(amountsYaml, "Meadows: [1, 2]").Count == 2 && Rows(amountsYaml, "Meadows: [1, 1, 2]").Count == 2,
+            "a different cap or group alone splits even with equal intervals");
+        IList tiny = Rows(amountsYaml.Replace("maxSpawned: 3", "maxSpawned: 0"), "Meadows: [1, 0.005, 0.001]");
+        Check(tiny.Cast<object>().Any(row => Counts(row) == (0, 1, 1)), "unlimited remains zero; a positive group never rounds to zero");
+        Check(Rows(amountsYaml, "Meadows: [1, 0.01]").Cast<object>().Any(row => Counts(row).Cap == 1), "positive cap never becomes unlimited");
+        foreach (string excessive in new[] { "[1, 2000000000]", "[1, 1, 1000000000]" })
+            Check(((IList)Property(ParseDocuments(("DNS_spawnsystem.yml", amountsYaml), (tweaksFile, "Meadows: " + excessive)), "Errors")!).Count > 0,
+                "overflow rejects the whole candidate: " + excessive);
+        foreach (var old in new[] { ("# defaults\n{}\n", 0), ("Meadows: 0.5", 1), ("Meadows: [", 1) })
+        {
+            object load = ParseDocuments(("DNS_spawnsystem.yml", amountsYaml), (oldFile, old.Item1), (tweaksFile, "Meadows: [0.5]"));
+            Check(((IList)Property(load, "Warnings")!).Count == old.Item2 && ((IList)Property(load, "Errors")!).Count == 0 &&
+                Interval(((IList)Property(load, "Entries")!)[0]!) == 30, "obsolete policy is never applied and only nonempty content warns");
+        }
+        object accepted = ParseDocuments(("DNS_spawnsystem.yml", rowsYaml), ("DNS_spawnsystem.globaltweaks.yml", "Meadows: [0.5]\nBlackForest: [2]"));
         Check(((IList)Property(accepted, "Errors")!).Count == 0 && ((IList)Property(accepted, "Entries")!).Count == 2,
             "local reload separates policy mapping from spawn lists");
-        object dup = ParseDocuments(("DNS_spawnsystem.yml", rowsYaml), ("DNS_spawnintervals.yml", "{}"), ("sub/DNS_spawnintervals.yaml", "{}"));
+        object dup = ParseDocuments(("DNS_spawnsystem.yml", rowsYaml), ("DNS_spawnsystem.globaltweaks.yml", "{}"), ("sub/DNS_spawnsystem.globaltweaks.yaml", "{}"));
         Check(((IList)Property(dup, "Errors")!).Count == 1, "multiple policy files reject entire candidate");
         foreach (string yaml in new[] { "- spawnIntervalMultiplier: 2\n" + rowsYaml, rowsYaml + "- spawnIntervalMultiplier: 2\n", "- prefab: Wolf\n  spawnIntervalMultiplier: 2\n" })
         {
@@ -170,7 +227,7 @@ internal static partial class Program
                 "removed per-file header rejects with actionable diagnostic in any position");
         }
         object duplicateRows = ParseDocuments(("DNS_spawnsystem.yml", rowsYaml + "- prefab: Wolf\n  spawnSystem:\n    spawnInterval: 60\n    biomes: [BlackForest]\n"),
-            ("DNS_spawnintervals.yml", "Meadows: 0.5"));
+            ("DNS_spawnsystem.globaltweaks.yml", "Meadows: [0.5]"));
         IList normalized = (IList)Property(duplicateRows, "Entries")!;
         Check(normalized.Count == 3 && normalized.Cast<object>().Select(e => (string)Property(e, "RuleId")!).Distinct().Count() == 3,
             "aggregate normalization keeps a derived row and an identical original row distinct on the wire");

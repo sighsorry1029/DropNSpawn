@@ -52,7 +52,8 @@ internal sealed class DomainLoadHooks<TEntry, TState>
         Action? onUnchangedPayload = null,
         Action? publishCommittedState = null,
         Func<List<TEntry>, bool>? canStrictValidateNow = null,
-        Func<List<TEntry>, StrictValidationResult<TEntry>>? strictValidateLocal = null)
+        Func<List<TEntry>, StrictValidationResult<TEntry>>? strictValidateLocal = null,
+        Func<string>? localConfigKey = null)
     {
         ParseLocalDocuments = parseLocalDocuments;
         BuildSyncedState = buildSyncedState;
@@ -65,6 +66,7 @@ internal sealed class DomainLoadHooks<TEntry, TState>
         PublishCommittedState = publishCommittedState;
         CanStrictValidateNow = canStrictValidateNow;
         StrictValidateLocal = strictValidateLocal;
+        LocalConfigKey = localConfigKey;
     }
 
     internal Func<List<ConfigurationLoadSupport.LocalYamlDocument>, LocalLoadResult<TEntry>> ParseLocalDocuments { get; }
@@ -78,6 +80,7 @@ internal sealed class DomainLoadHooks<TEntry, TState>
     internal Action? PublishCommittedState { get; }
     internal Func<List<TEntry>, bool>? CanStrictValidateNow { get; }
     internal Func<List<TEntry>, StrictValidationResult<TEntry>>? StrictValidateLocal { get; }
+    internal Func<string>? LocalConfigKey { get; }
 }
 
 internal sealed class DomainSyncHooks<TEntry, TState>
@@ -264,7 +267,7 @@ internal static class ConfigurationDomainHost
     {
         List<ConfigurationLoadSupport.LocalYamlDocument> documents =
             ConfigurationLoadSupport.ReadLocalYamlDocuments(overridePaths);
-        string payload = ConfigurationLoadSupport.BuildLocalPayload(documents);
+        string payload = ConfigurationLoadSupport.BuildLocalPayload(documents, hooks.LocalConfigKey?.Invoke());
         bool hasPendingStrictValidation =
             loadState.PendingStrictPayload.Length > 0 &&
             string.Equals(loadState.PendingStrictPayload, payload, StringComparison.Ordinal);

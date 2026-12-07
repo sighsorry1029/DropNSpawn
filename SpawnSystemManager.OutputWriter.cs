@@ -117,7 +117,7 @@ internal static partial class SpawnSystemManager
             AppendYamlLine(builder, indent, $"levelUpMinCenterDistance: {FormatYamlFloat(spawn?.LevelUpMinCenterDistance ?? defaults.m_levelUpMinCenterDistance)}");
             AppendYamlLine(builder, indent, $"groundOffset: {FormatYamlFloat(spawn?.GroundOffset ?? defaults.m_groundOffset)}");
             AppendYamlLine(builder, indent, $"groundOffsetRandom: {FormatYamlFloat(spawn?.GroundOffsetRandom ?? defaults.m_groundOffsetRandom)}");
-            AppendYamlLine(builder, indent, $"spawnInterval: {FormatYamlFloat(spawn?.SpawnInterval ?? defaults.m_spawnInterval)}");
+            AppendYamlLine(builder, indent, $"spawnInterval: {FormatSpawnInterval(spawn?.SpawnInterval ?? defaults.m_spawnInterval)}");
             AppendYamlLine(builder, indent, $"spawnChance: {FormatYamlFloat(spawn?.SpawnChance ?? defaults.m_spawnChance)}");
             // SpawnSystem replaces non-positive stored endpoints with its 40-80m global defaults.
             FloatRangeDefinition? spawnRadius = GetSpawnRadiusRange(entry) ?? RangeFormatting.From(defaults.m_spawnRadiusMin, defaults.m_spawnRadiusMax);
@@ -159,7 +159,8 @@ internal static partial class SpawnSystemManager
         AppendYamlOptionalFloatLine(builder, indent, "levelUpMinCenterDistance", spawn?.LevelUpMinCenterDistance);
         AppendYamlOptionalFloatLine(builder, indent, "groundOffset", spawn?.GroundOffset);
         AppendYamlOptionalFloatLine(builder, indent, "groundOffsetRandom", spawn?.GroundOffsetRandom);
-        AppendYamlOptionalFloatLine(builder, indent, "spawnInterval", spawn?.SpawnInterval);
+        if (spawn?.SpawnInterval is float interval)
+            AppendYamlLine(builder, indent, $"spawnInterval: {FormatSpawnInterval(interval)}");
         AppendYamlOptionalFloatLine(builder, indent, "spawnChance", spawn?.SpawnChance);
         AppendYamlOptionalRangeLine(builder, indent, "spawnRadius", GetSpawnRadiusRange(entry));
         AppendYamlOptionalRangeLine(builder, indent, "groupSize", GetGroupSizeRange(entry));
@@ -332,6 +333,9 @@ internal static partial class SpawnSystemManager
     private static string FormatYamlBool(bool value) => value ? "true" : "false";
 
     private static string FormatYamlNullableBoolOrNull(bool? value) => value.HasValue ? FormatYamlBool(value.Value) : "null";
+
+    // Compact spawn rows are also executable YAML: a mod-derived interval must read back as the same Single.
+    private static string FormatSpawnInterval(float value) => value.ToString("R", CultureInfo.InvariantCulture);
 
     private static string FormatYamlFloat(float value)
     {
