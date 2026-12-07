@@ -52,10 +52,10 @@ These options are under `2 - Character` in `sighsorry.DropNSpawn.cfg`. They can 
 | `monster instant loot drop` | `Off` | Release CharacterDrop loot immediately while keeping the ragdoll visible for its normal lifetime. Creature blacklist and EpicLoot exceptions apply. |
 | `global drop in stack` | `Off` | Deliver stackable character loot in stacks, subject to YAML choices and the item blacklist. Requires Character Overrides. |
 | `OnePerPlayer drop check range` | `32` m | For existing `onePerPlayer` drops, count living players within this horizontal distance. `0` restores the native online-player count; it does not disable those drops. Requires Character Overrides. |
-| `require player-aligned killer for character drops` | `Off` | Suppress non-player creature loot unless its lethal source qualifies. The creature blacklist exempts victims from this filter. |
+| `require player-aligned killer for character drops` | `Off` | Require recent player-aligned damage, not a last hit (60 seconds plus 1 second of grace). The existing config key and victim exemptions are preserved. |
 | `disable DNS character loot scaling when CLLC is loaded` | `On` | Let CLLC handle scaling when installed, without changing your saved DNS settings. Other loot features remain available. |
 
-The killer filter accepts players, tamed characters and characters in the `Players` or `PlayerSpawned` faction. A lethal poison, fire or spirit tick also qualifies when that effect's active damage pool contains a confirmed player-aligned contribution, even mixed with other damage. Unknown-only damage does not qualify, and an unrelated active effect does not turn an environmental or hostile direct kill into a player kill. This filter remains active independently of Character Overrides when enabled.
+Players, tamed creatures, and members of the `Players` or `PlayerSpawned` faction qualify. A hit that lowers health or successfully applies poison, fire or spirit damage counts. The first qualifying hit is recorded immediately; further qualifying hits on the same victim update its timestamp at most once per second, regardless of the attacker. Loot is allowed through 61 seconds after the recorded hit (60 seconds plus 1 second of grace), even for a single hit. Automatic damage ticks, hostile hits and blocked attacks never refresh it. An environmental or enemy finishing blow still allows loot during the window. No distance check is applied. The timer uses network world time and resets on world restart or when the option is switched off and back on. Works independently of Character Overrides.
 
 ### Global defaults and explicit values
 
@@ -73,7 +73,7 @@ Blacklists are global exceptions across original and YAML-driven CharacterDrop:
 | `global drop in stack blacklist` | Dropped item prefabs | Forces separate delivery even with YAML `dropInStack: true`, including saved ragdoll loot. Requires Character Overrides; read at delivery time. |
 | `global trophy level multiplier blacklist` | Trophy item prefabs | Excludes DNS global trophy amount scaling even with YAML `levelMultiplier: true`. Preserves existing level flags and the independent chance-only chance policy. |
 | `monster instant loot drop blacklist` | Original victim creature prefabs | Keeps normal ragdoll loot timing; no per-drop YAML field overrides this exception. Applies to newly created ragdolls, independently of Character Overrides. |
-| `player-aligned killer character drop blacklist` | Victim creature prefabs | Exempts the creature from the killer requirement; no per-drop YAML field overrides this exception. Other loot rules still apply, independently of Character Overrides. |
+| `player-aligned killer character drop blacklist` | Victim creature prefabs | Exempts the creature from the recent damage requirement; no per-drop YAML field overrides this exception. Other loot rules still apply, independently of Character Overrides. |
 
 Names are case-insensitive and may be separated by commas, semicolons or newlines.
 Empty lists mean no exceptions. A trophy blacklist entry differs from YAML
@@ -88,7 +88,7 @@ that an arbitrary YAML field can override.
 
 `Enable Character Overrides` gates Character YAML, stack delivery and the nearby
 `onePerPlayer` override. It is not a master switch for independent global loot
-scaling, instant ragdoll loot or the player-aligned killer filter.
+scaling, instant ragdoll loot or the recent player-aligned damage requirement.
 
 Matching rows still form a union. Omitted and explicit `true` item-level flags
 deduplicate when all other effective values match. Omitted `dropInStack` and

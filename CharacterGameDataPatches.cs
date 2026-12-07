@@ -250,8 +250,6 @@ internal static class CharacterOnDestroyCharacterDropPatch
 {
     private static void Postfix(Character __instance)
     {
-        CharacterDropKillerFilter.ForgetCharacter(__instance);
-
         if (__instance != null && __instance.TryGetComponent(out CharacterDrop characterDrop))
         {
             CharacterDropManager.UntrackCharacterDropInstance(characterDrop);

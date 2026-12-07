@@ -39,7 +39,7 @@ public class DropNSpawnPlugin : BaseUnityPlugin
 
     internal const string ModName = "DropNSpawn";
     internal const string YamlFilePrefix = "DNS";
-    internal const string ModVersion = "1.5.0";
+    internal const string ModVersion = "1.5.1";
     internal const string Author = "sighsorry";
     private const string ModGUID = $"{Author}.{ModName}";
     private static string ConfigFileName = $"{ModGUID}.cfg";
@@ -177,12 +177,12 @@ public class DropNSpawnPlugin : BaseUnityPlugin
 
     #region ConfigOptions
 
-    internal ConfigEntry<T> BindConfigEntry<T>(string group, string name, T value, ConfigDescription description, bool synchronizedSetting = true, int? configManagerOrder = null)
+    internal ConfigEntry<T> BindConfigEntry<T>(string group, string name, T value, ConfigDescription description, bool synchronizedSetting = true, int? configManagerOrder = null, string? displayName = null)
     {
         ConfigDescription extendedDescription = new(
             description.Description + (synchronizedSetting ? " [Synced with Server]" : " [Not Synced with Server]"),
             description.AcceptableValues,
-            BuildConfigDescriptionTags(group, description.Tags, configManagerOrder));
+            BuildConfigDescriptionTags(group, description.Tags, configManagerOrder, displayName));
         ConfigEntry<T> configEntry = Config.Bind(group, name, value, extendedDescription);
         //var configEntry = Config.Bind(group, name, value, description);
 
@@ -192,9 +192,9 @@ public class DropNSpawnPlugin : BaseUnityPlugin
         return configEntry;
     }
 
-    internal ConfigEntry<T> BindConfigEntry<T>(string group, string name, T value, string description, bool synchronizedSetting = true, int? configManagerOrder = null)
+    internal ConfigEntry<T> BindConfigEntry<T>(string group, string name, T value, string description, bool synchronizedSetting = true, int? configManagerOrder = null, string? displayName = null)
     {
-        return BindConfigEntry(group, name, value, new ConfigDescription(description), synchronizedSetting, configManagerOrder);
+        return BindConfigEntry(group, name, value, new ConfigDescription(description), synchronizedSetting, configManagerOrder, displayName);
     }
 
     private class ConfigurationManagerAttributes
@@ -203,16 +203,17 @@ public class DropNSpawnPlugin : BaseUnityPlugin
         [UsedImplicitly] public int? Order = null!;
         [UsedImplicitly] public bool? Browsable = null!;
         [UsedImplicitly] public string? Category = null!;
+        [UsedImplicitly] public string? DispName;
         [UsedImplicitly] public Action<ConfigEntryBase>? CustomDrawer = null!;
     }
 
-    private static object[] BuildConfigDescriptionTags(string group, object[]? existingTags, int? configManagerOrder)
+    private static object[] BuildConfigDescriptionTags(string group, object[]? existingTags, int? configManagerOrder, string? displayName)
     {
         // ConfigManager sorts categories by descending priority, independently of entry Order.
         int separator = group.IndexOf(" - ", StringComparison.Ordinal);
         int? categoryOrder = separator > 0 && int.TryParse(group.Substring(0, separator), out int number) && number > 0
             ? -number : null;
-        if (!categoryOrder.HasValue && !configManagerOrder.HasValue)
+        if (!categoryOrder.HasValue && !configManagerOrder.HasValue && displayName == null)
         {
             return existingTags ?? Array.Empty<object>();
         }
@@ -223,7 +224,8 @@ public class DropNSpawnPlugin : BaseUnityPlugin
                 new ConfigurationManagerAttributes
                 {
                     CategoryOrder = categoryOrder,
-                    Order = configManagerOrder
+                    Order = configManagerOrder,
+                    DispName = displayName
                 }
             })
             .ToArray();

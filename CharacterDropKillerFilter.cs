@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Threading;
+using ServerSync;
 using HarmonyLib;
 using UnityEngine;
 
@@ -8,102 +8,50 @@ namespace DropNSpawn;
 
 internal static class CharacterDropKillerFilter
 {
+    private const long Window = 60 * TimeSpan.TicksPerSecond;
+    private const long MinWriteInterval = TimeSpan.TicksPerSecond;
+    private static readonly int HitKey = "DropNSpawn.Contribution.LastHit.v1".GetStableHashCode();
+    private static readonly int EpochKey = "DropNSpawn.Contribution.Epoch.v1".GetStableHashCode();
     private static readonly AccessTools.FieldRef<SE_Poison, float> PoisonDamageLeft = AccessTools.FieldRefAccess<SE_Poison, float>("m_damageLeft");
-    private static readonly AccessTools.FieldRef<SE_Burning, float> FireDamageLeft = AccessTools.FieldRefAccess<SE_Burning, float>("m_fireDamageLeft");
-    private static readonly AccessTools.FieldRef<SE_Burning, float> SpiritDamageLeft = AccessTools.FieldRefAccess<SE_Burning, float>("m_spiritDamageLeft");
     private static readonly AccessTools.FieldRef<Character, HitData> LastHit = AccessTools.FieldRefAccess<Character, HitData>("m_lastHit");
     private static readonly AccessTools.FieldRef<Character, ZNetView> NetView = AccessTools.FieldRefAccess<Character, ZNetView>("m_nview");
+    private static CustomSyncedValue<long>? _epoch;
 
-    internal enum Attribution
-    {
-        Unknown,
-        Allowed,
-        Rejected,
-        Ambiguous
-    }
+    internal static void Initialize() =>
+        _epoch ??= new CustomSyncedValue<long>(DropNSpawnPlugin.ConfigSync, "CharacterDropContributionEpochV1", 0L);
 
-    private sealed class DelayedDamageLedger
+    internal static void RefreshEpoch()
     {
-        internal Character Target = null!;
-        internal SE_Poison? PoisonStatus;
-        internal Attribution Poison;
-        internal SE_Burning? FireStatus;
-        internal Attribution Fire;
-        internal SE_Burning? SpiritStatus;
-        internal Attribution Spirit;
-    }
+        var server = ZNet.instance;
+        var synced = _epoch;
+        if (server == null || !server.IsServer() || synced == null || !DropNSpawnPlugin.IsSourceOfTruth) return;
 
-    private readonly struct DeathCredit
-    {
-        internal DeathCredit(Character target, Attribution attribution)
+        // Only a new world or actual setting change invalidates marks, never a joining client.
+        long epoch = Enabled() ? DateTime.UtcNow.Ticks : 0L;
+        synced.AssignLocalValue(epoch);
+        if (ConfigSync.ProcessingServerUpdate)
         {
-            Target = target;
-            Attribution = attribution;
+            // ServerSync suppresses nested broadcasts during a remote admin edit. The host's
+            // new epoch is already active; publish that same value once the packet is complete.
+            BepInEx.ThreadingHelper.Instance.StartSyncInvoke(() =>
+            {
+                if (server != null && ReferenceEquals(server, ZNet.instance) && synced.Value == epoch)
+                    synced.AssignLocalValue(epoch);
+            });
         }
-
-        internal Character Target { get; }
-        internal Attribution Attribution { get; }
     }
 
-    internal struct RpcDamageContext
+    internal struct RpcContext
     {
         internal Character? Target;
         internal HitData? Hit;
-        internal Attribution Attribution;
-        internal bool HasResolvedAttribution;
-    }
-
-    internal struct DelayedDamageTickContext
-    {
-        internal Character? Target;
-        internal HitData.HitType HitType;
-        internal StatusEffect? Status;
+        internal bool? IsAligned;
     }
 
     internal struct DeathContext
     {
         internal CharacterDrop? CharacterDrop;
         internal bool Suppress;
-    }
-
-    internal readonly struct RpcDamageScopeState
-    {
-        internal RpcDamageScopeState(RpcDamageContext previous)
-        {
-            Previous = previous;
-            Changed = true;
-        }
-
-        internal RpcDamageContext Previous { get; }
-        internal bool Changed { get; }
-    }
-
-    internal readonly struct DelayedDamageTickScopeState
-    {
-        internal DelayedDamageTickScopeState(DelayedDamageTickContext previous)
-        {
-            Previous = previous;
-            Changed = true;
-        }
-
-        internal DelayedDamageTickContext Previous { get; }
-        internal bool Changed { get; }
-    }
-
-    internal readonly struct ApplyDamageState
-    {
-        internal ApplyDamageState(Character target, bool delayed, Attribution attribution)
-        {
-            Target = target;
-            Tracking = true;
-            Delayed = delayed;
-            Attribution = attribution;
-        }
-
-        internal Character? Target { get; }
-        internal bool Tracking { get; }
-        internal bool Delayed { get; }
-        internal Attribution Attribution { get; }
     }
 
     internal readonly struct DeathScopeState
@@ -120,211 +68,108 @@ internal static class CharacterDropKillerFilter
         internal bool Changed { get; }
     }
 
-    private static readonly Dictionary<int, DelayedDamageLedger> DelayedDamageLedgers = new();
-    private static readonly Dictionary<int, DeathCredit> PendingDeathCredits = new();
-
-    [ThreadStatic] private static RpcDamageContext _currentRpcDamage;
-    [ThreadStatic] private static DelayedDamageTickContext _currentDelayedDamageTick;
+    [ThreadStatic] private static RpcContext _rpc;
     [ThreadStatic] private static DeathContext _currentDeath;
 
-    private static int _configurationGeneration;
-    private static int _observedConfigurationGeneration = -1;
-
-    internal static void NotifyConfigurationChanged()
+    private static bool Enabled() => PluginSettingsFacade.IsPlayerAlignedKillerRequiredForCharacterDrops();
+    private static long Epoch => _epoch?.Value ?? 0L;
+    private static long Now => ZNet.instance != null ? ZNet.instance.GetTime().Ticks : 0L;
+    private static ZDO? OwnedZdo(Character target)
     {
-        Interlocked.Increment(ref _configurationGeneration);
+        var view = NetView(target);
+        return view != null && view.IsValid() && view.IsOwner() ? view.GetZDO() : null;
     }
 
-    internal static RpcDamageScopeState BeginRpcDamageScope(Character target, HitData hit)
+    internal static RpcContext BeginRpcDamageScope(Character target, HitData hit)
     {
-        if (!EnsureEnabled() ||
-            target == null ||
-            hit == null ||
-            target.IsPlayer() ||
-            IsRemoteOwned(target))
+        var previous = _rpc;
+        _rpc = Enabled() && hit != null && !hit.m_attacker.IsNone() && !target.IsPlayer() && OwnedZdo(target) != null
+            ? new RpcContext { Target = target, Hit = hit } : default;
+        return previous;
+    }
+
+    internal static void EndRpcDamageScope(RpcContext previous) => _rpc = previous;
+
+    internal static float BeforeDirectDamage(Character target, HitData hit) =>
+        Enabled() && hit != null && !hit.m_attacker.IsNone() &&
+        hit.m_hitType != HitData.HitType.Poisoned && hit.m_hitType != HitData.HitType.Burning &&
+        !target.IsPlayer() && OwnedZdo(target) != null ? target.GetHealth() : 0f;
+
+    internal static void AfterDirectDamage(Character target, HitData hit, float healthBefore)
+    {
+        if (healthBefore > 0f && target != null && target.GetHealth() < healthBefore && ReferenceEquals(LastHit(target), hit))
+            RecordHit(target, hit);
+    }
+
+    internal static bool WillCreditPoison(SE_Poison status, float damage) =>
+        damage > 0f && _rpc.Hit != null && ReferenceEquals(status.m_character, _rpc.Target) && damage >= PoisonDamageLeft(status);
+
+    internal static void AfterAcceptedEffect(StatusEffect status)
+    {
+        var target = _rpc.Target;
+        if (target != null && _rpc.Hit != null && ReferenceEquals(target, status.m_character) && target.GetHealth() > 0f)
+            RecordHit(target, _rpc.Hit);
+    }
+
+    private static void RecordHit(Character target, HitData hit)
+    {
+        long epoch = Epoch;
+        if (epoch == 0 || !Enabled()) return;
+        bool aligned;
+        if (ReferenceEquals(_rpc.Hit, hit) && ReferenceEquals(_rpc.Target, target))
+            aligned = _rpc.IsAligned ?? (_rpc.IsAligned = IsAlignedSource(hit, target)).Value;
+        else
+            aligned = IsAlignedSource(hit, target);
+        if (aligned && OwnedZdo(target) is ZDO zdo)
+            Mark(zdo, epoch, Now);
+    }
+
+    // No damage RPC or per-frame expiry scan: the owner updates the victim's normal replicated ZDO.
+    private static void Mark(ZDO zdo, long epoch, long now)
+    {
+        if (epoch <= 0 || now <= 0) return;
+        if (zdo.GetLong(EpochKey) != epoch)
         {
-            return default;
+            zdo.Set(EpochKey, epoch);
         }
-
-        RpcDamageContext previous = _currentRpcDamage;
-        _currentRpcDamage = new RpcDamageContext
+        else
         {
-            Target = target,
-            Hit = hit
-        };
-        return new RpcDamageScopeState(previous);
-    }
-
-    internal static void EndRpcDamageScope(RpcDamageScopeState state)
-    {
-        if (state.Changed)
-        {
-            _currentRpcDamage = state.Previous;
+            // DNS needs eligibility, not the attacker's identity. All qualifying sources share this stamp.
+            long last = zdo.GetLong(HitKey);
+            if (last > 0 && now >= last && now - last < MinWriteInterval) return;
         }
+        zdo.Set(HitKey, now);
     }
 
-    internal static bool WillPoisonReplaceCurrentPool(SE_Poison status, float damage)
+    private static bool HasCredit(ZDO? zdo, long epoch, long now)
     {
-        return EnsureEnabled() &&
-               status != null &&
-               status.m_character != null &&
-               !status.m_character.IsPlayer() &&
-               damage >= PoisonDamageLeft(status);
+        if (zdo == null || epoch <= 0 || zdo.GetLong(EpochKey) != epoch) return false;
+        long stamp = zdo.GetLong(HitKey);
+        // A skipped hit could be just under one second newer than the recorded one.
+        return stamp < 0 || (stamp > 0 && now >= stamp && now - stamp <= Window + MinWriteInterval);
     }
 
-    internal static void RecordPoisonSource(SE_Poison status, bool accepted)
+    // CheckDeath starts this coroutine at confirmed death, before its animation delays OnDeath.
+    // A negative stamp freezes an allowed decision across that delay and zone ownership changes.
+    internal static void FreezeAnimatedDeath(Character target)
     {
-        if (!accepted || !EnsureEnabled() || status == null || status.m_character == null)
-        {
-            return;
-        }
-
-        Character target = status.m_character;
-        if (target.IsPlayer())
-        {
-            return;
-        }
-
-        DelayedDamageLedger ledger = GetDelayedDamageLedger(target);
-        ledger.PoisonStatus = status;
-        ledger.Poison = GetCurrentRpcAttribution(target);
+        if (!Enabled() || target.IsPlayer() || !target.IsDead() || target.GetHealth() > 0f) return;
+        var zdo = OwnedZdo(target);
+        if (zdo != null && HasCredit(zdo, Epoch, Now) && zdo.GetLong(HitKey) > 0)
+            zdo.Set(HitKey, -zdo.GetLong(HitKey));
     }
 
-    internal static bool IsFirePoolEmpty(SE_Burning status)
+    internal static void UnfreezeIfRecovered(Character target, float health)
     {
-        return EnsureEnabled() &&
-               status != null &&
-               status.m_character != null &&
-               !status.m_character.IsPlayer() &&
-               FireDamageLeft(status) <= 0f;
-    }
-
-    internal static bool IsSpiritPoolEmpty(SE_Burning status)
-    {
-        return EnsureEnabled() &&
-               status != null &&
-               status.m_character != null &&
-               !status.m_character.IsPlayer() &&
-               SpiritDamageLeft(status) <= 0f;
-    }
-
-    internal static void RecordFireSource(SE_Burning status, bool poolWasEmpty, bool accepted)
-    {
-        RecordAccumulatingDelayedDamageSource(status, poolWasEmpty, accepted, spirit: false);
-    }
-
-    internal static void RecordSpiritSource(SE_Burning status, bool poolWasEmpty, bool accepted)
-    {
-        RecordAccumulatingDelayedDamageSource(status, poolWasEmpty, accepted, spirit: true);
-    }
-
-    internal static DelayedDamageTickScopeState BeginPoisonDamageTick(SE_Poison status)
-    {
-        if (!EnsureEnabled())
-        {
-            return default;
-        }
-
-        Character? target = status?.m_character;
-        if (target == null || target.IsPlayer())
-        {
-            return default;
-        }
-
-        DelayedDamageTickContext previous = _currentDelayedDamageTick;
-        _currentDelayedDamageTick = new DelayedDamageTickContext
-        {
-            Target = target,
-            HitType = HitData.HitType.Poisoned,
-            Status = status
-        };
-        return new DelayedDamageTickScopeState(previous);
-    }
-
-    internal static DelayedDamageTickScopeState BeginBurningDamageTick(SE_Burning status)
-    {
-        if (!EnsureEnabled())
-        {
-            return default;
-        }
-
-        Character? target = status?.m_character;
-        if (target == null || target.IsPlayer())
-        {
-            return default;
-        }
-
-        DelayedDamageTickContext previous = _currentDelayedDamageTick;
-        _currentDelayedDamageTick = new DelayedDamageTickContext
-        {
-            Target = target,
-            HitType = HitData.HitType.Burning,
-            Status = status
-        };
-        return new DelayedDamageTickScopeState(previous);
-    }
-
-    internal static void EndDelayedDamageTick(DelayedDamageTickScopeState state)
-    {
-        if (state.Changed)
-        {
-            _currentDelayedDamageTick = state.Previous;
-        }
-    }
-
-    internal static ApplyDamageState BeginApplyDamage(Character target, HitData hit)
-    {
-        if (!EnsureEnabled() || target == null || hit == null || target.IsPlayer() || IsRemoteOwned(target) || target.GetHealth() <= 0f)
-        {
-            return default;
-        }
-
-        // Resolve only on an actual damage tick, before other damage callbacks can
-        // mutate a pool. The snapshot belongs to this hit, including nested calls.
-        bool delayed = TryGetCurrentDelayedDamageAttribution(target, hit, out Attribution attribution);
-        return new ApplyDamageState(target, delayed, attribution);
-    }
-
-    internal static void CompleteApplyDamage(Character target, HitData hit, ApplyDamageState state)
-    {
-        if (!state.Tracking ||
-            target == null ||
-            hit == null ||
-            !ReferenceEquals(state.Target, target) ||
-            target.GetHealth() > 0f ||
-            !ReferenceEquals(LastHit(target), hit))
-        {
-            return;
-        }
-
-        Attribution attribution = state.Delayed
-            ? state.Attribution
-            : ClassifySource(hit, target);
-        PendingDeathCredits[target.GetInstanceID()] = new DeathCredit(target, attribution);
-    }
-
-    internal static void ClearRecoveredDeathCredit(Character character)
-    {
-        if (!EnsureEnabled() ||
-            character == null ||
-            character.IsPlayer() ||
-            PendingDeathCredits.Count == 0)
-        {
-            return;
-        }
-
-        int id = character.GetInstanceID();
-        if (PendingDeathCredits.TryGetValue(id, out DeathCredit credit) &&
-            ReferenceEquals(credit.Target, character) &&
-            character.GetHealth() > 0f)
-        {
-            PendingDeathCredits.Remove(id);
-        }
+        if (health <= 0f || !Enabled() || target.IsPlayer()) return;
+        var zdo = OwnedZdo(target);
+        long stamp = zdo?.GetLong(HitKey) ?? 0L;
+        if (stamp < 0 && target.GetHealth() > 0f) zdo!.Set(HitKey, -stamp);
     }
 
     internal static DeathScopeState BeginDeathScope(Character target)
     {
-        if (!EnsureEnabled() || target == null || target.IsPlayer() || IsRemoteOwned(target))
+        if (!Enabled() || target == null || target.IsPlayer() || !(OwnedZdo(target) is ZDO zdo))
         {
             return default;
         }
@@ -338,13 +183,12 @@ internal static class CharacterDropKillerFilter
         DeathContext previous = _currentDeath;
         // Ragdoll.Setup serializes GenerateDropList before CharacterDrop.OnDeath, so both
         // paths must share the decision captured for this exact Character.OnDeath call.
-        Attribution attribution = GetPendingDeathAttribution(target);
         string prefabName = GetPrefabName(target.gameObject);
         bool blacklisted = PluginSettingsFacade.IsPlayerAlignedKillerRequirementBlacklisted(prefabName);
         _currentDeath = new DeathContext
         {
             CharacterDrop = characterDrop,
-            Suppress = ShouldSuppress(enabled: true, victimIsPlayer: false, blacklisted, attribution)
+            Suppress = !blacklisted && !HasCredit(zdo, Epoch, Now)
         };
         return new DeathScopeState(previous, target);
     }
@@ -357,10 +201,8 @@ internal static class CharacterDropKillerFilter
         }
 
         _currentDeath = state.Previous;
-        if (state.Target != null)
-        {
-            ForgetCharacter(state.Target);
-        }
+        if (state.Target != null && OwnedZdo(state.Target) is ZDO zdo && zdo.GetLong(HitKey) != 0L)
+            zdo.Set(HitKey, 0L);
     }
 
     internal static void SuppressScopedGeneratedDrops(
@@ -395,7 +237,7 @@ internal static class CharacterDropKillerFilter
             return _currentDeath.Suppress;
         }
 
-        if (!EnsureEnabled())
+        if (!Enabled())
         {
             return false;
         }
@@ -408,201 +250,14 @@ internal static class CharacterDropKillerFilter
 
         bool blacklisted = PluginSettingsFacade.IsPlayerAlignedKillerRequirementBlacklisted(
             GetPrefabName(character.gameObject));
-        return ShouldSuppress(
-            enabled: true,
-            victimIsPlayer: false,
-            blacklisted,
-            GetPendingDeathAttribution(character));
+        return !blacklisted && !HasCredit(OwnedZdo(character), Epoch, Now);
     }
 
-    internal static void ForgetCharacter(Character character)
-    {
-        if (character == null)
-        {
-            return;
-        }
-
-        int id = character.GetInstanceID();
-        DelayedDamageLedgers.Remove(id);
-        PendingDeathCredits.Remove(id);
-    }
-
-    internal static Attribution MergeAttribution(Attribution current, Attribution incoming)
-    {
-        // A confirmed player-side contribution is enough in the lethal DoT pool.
-        // Unknown alone is never evidence, and poison replacement does not merge.
-        if (current == Attribution.Allowed || incoming == Attribution.Allowed)
-        {
-            return Attribution.Allowed;
-        }
-
-        return current == incoming ? current : Attribution.Ambiguous;
-    }
-
-    internal static bool ShouldSuppress(
-        bool enabled,
-        bool victimIsPlayer,
-        bool blacklisted,
-        Attribution attribution)
-    {
-        return enabled && !victimIsPlayer && !blacklisted && attribution != Attribution.Allowed;
-    }
-
-    private static bool EnsureEnabled()
-    {
-        int generation = Volatile.Read(ref _configurationGeneration);
-        if (_observedConfigurationGeneration != generation)
-        {
-            DelayedDamageLedgers.Clear();
-            PendingDeathCredits.Clear();
-            _currentRpcDamage = default;
-            _currentDelayedDamageTick = default;
-            _currentDeath = default;
-            _observedConfigurationGeneration = generation;
-        }
-
-        return PluginSettingsFacade.IsPlayerAlignedKillerRequiredForCharacterDrops();
-    }
-
-    private static bool IsRemoteOwned(Character character)
-    {
-        ZNetView? nview = NetView(character);
-        return nview != null && nview.IsValid() && !nview.IsOwner();
-    }
-
-    private static void RecordAccumulatingDelayedDamageSource(
-        SE_Burning status,
-        bool poolWasEmpty,
-        bool accepted,
-        bool spirit)
-    {
-        if (!accepted || !EnsureEnabled() || status == null || status.m_character == null)
-        {
-            return;
-        }
-
-        Character target = status.m_character;
-        if (target.IsPlayer())
-        {
-            return;
-        }
-
-        DelayedDamageLedger ledger = GetDelayedDamageLedger(target);
-        Attribution incoming = GetCurrentRpcAttribution(target);
-        if (spirit)
-        {
-            Attribution current = ReferenceEquals(ledger.SpiritStatus, status)
-                ? ledger.Spirit
-                : Attribution.Unknown;
-            ledger.Spirit = poolWasEmpty ? incoming : MergeAttribution(current, incoming);
-            ledger.SpiritStatus = status;
-            return;
-        }
-
-        Attribution currentFire = ReferenceEquals(ledger.FireStatus, status)
-            ? ledger.Fire
-            : Attribution.Unknown;
-        ledger.Fire = poolWasEmpty ? incoming : MergeAttribution(currentFire, incoming);
-        ledger.FireStatus = status;
-    }
-
-    private static DelayedDamageLedger GetDelayedDamageLedger(Character target)
-    {
-        int id = target.GetInstanceID();
-        if (!DelayedDamageLedgers.TryGetValue(id, out DelayedDamageLedger ledger) ||
-            !ReferenceEquals(ledger.Target, target))
-        {
-            ledger = new DelayedDamageLedger { Target = target };
-            DelayedDamageLedgers[id] = ledger;
-        }
-
-        return ledger;
-    }
-
-    private static Attribution GetCurrentRpcAttribution(Character target)
-    {
-        if (!ReferenceEquals(_currentRpcDamage.Target, target) || _currentRpcDamage.Hit == null)
-        {
-            return Attribution.Unknown;
-        }
-
-        if (!_currentRpcDamage.HasResolvedAttribution)
-        {
-            _currentRpcDamage.Attribution = ClassifySource(_currentRpcDamage.Hit, target);
-            _currentRpcDamage.HasResolvedAttribution = true;
-        }
-
-        return _currentRpcDamage.Attribution;
-    }
-
-    private static bool TryGetCurrentDelayedDamageAttribution(
-        Character target,
-        HitData hit,
-        out Attribution attribution)
-    {
-        if (ReferenceEquals(_currentDelayedDamageTick.Target, target) &&
-            _currentDelayedDamageTick.HitType == hit.m_hitType &&
-            (hit.m_hitType == HitData.HitType.Poisoned || hit.m_hitType == HitData.HitType.Burning))
-        {
-            attribution = Attribution.Unknown;
-            if (DelayedDamageLedgers.TryGetValue(target.GetInstanceID(), out DelayedDamageLedger ledger) &&
-                ReferenceEquals(ledger.Target, target))
-            {
-                StatusEffect? status = _currentDelayedDamageTick.Status;
-                if (hit.m_hitType == HitData.HitType.Poisoned)
-                {
-                    if (ReferenceEquals(ledger.PoisonStatus, status)) attribution = ledger.Poison;
-                }
-                else
-                {
-                    // Vanilla has already subtracted this tick from the remaining
-                    // pools. Use this hit's channels, not the remaining amounts.
-                    attribution = CombineBurningAttribution(
-                        ReferenceEquals(ledger.FireStatus, status) ? ledger.Fire : Attribution.Unknown,
-                        hit.m_damage.m_fire > 0f,
-                        ReferenceEquals(ledger.SpiritStatus, status) ? ledger.Spirit : Attribution.Unknown,
-                        hit.m_damage.m_spirit > 0f);
-                }
-            }
-            return true;
-        }
-
-        attribution = Attribution.Unknown;
-        return false;
-    }
-
-    private static Attribution CombineBurningAttribution(
-        Attribution fire,
-        bool hasFire,
-        Attribution spirit,
-        bool hasSpirit)
-    {
-        if (!hasFire)
-        {
-            return hasSpirit ? spirit : Attribution.Unknown;
-        }
-
-        if (!hasSpirit)
-        {
-            return fire;
-        }
-
-        return MergeAttribution(fire, spirit);
-    }
-
-    private static Attribution GetPendingDeathAttribution(Character target)
-    {
-        return PendingDeathCredits.TryGetValue(target.GetInstanceID(), out DeathCredit credit) &&
-               ReferenceEquals(credit.Target, target)
-            ? credit.Attribution
-            : Attribution.Unknown;
-    }
-
-    private static Attribution ClassifySource(HitData hit, Character target)
+    private static bool IsAlignedSource(HitData hit, Character target)
     {
         if (hit == null || target == null)
         {
-            return Attribution.Rejected;
+            return false;
         }
 
         ZDOID sourceId = hit.m_attacker;
@@ -621,12 +276,12 @@ internal static class CharacterDropKillerFilter
 
         if (sourceId == ZDOID.None || sourceId == target.GetZDOID())
         {
-            return Attribution.Rejected;
+            return false;
         }
 
         if (Player.m_localPlayer != null && Player.m_localPlayer.GetZDOID() == sourceId)
         {
-            return Attribution.Allowed;
+            return true;
         }
 
         if (ZNet.instance != null)
@@ -635,7 +290,7 @@ internal static class CharacterDropKillerFilter
             {
                 if (peer != null && peer.IsReady() && peer.m_characterID == sourceId)
                 {
-                    return Attribution.Allowed;
+                    return true;
                 }
             }
         }
@@ -660,12 +315,12 @@ internal static class CharacterDropKillerFilter
         ZDO? sourceZdo = ZDOMan.instance?.GetZDO(sourceId);
         if (sourceZdo == null)
         {
-            return Attribution.Rejected;
+            return false;
         }
 
         if (sourceZdo.GetBool(ZDOVars.s_tamed, false))
         {
-            return Attribution.Allowed;
+            return true;
         }
 
         GameObject? sourcePrefab = ZNetScene.instance?.GetPrefab(sourceZdo.GetPrefab());
@@ -679,10 +334,10 @@ internal static class CharacterDropKillerFilter
                 sourcePrefabCharacter.IsPlayer(),
                 isTamed: false,
                 sourcePrefabCharacter.GetFaction())
-            : Attribution.Rejected;
+            : false;
     }
 
-    internal static Attribution ClassifySourceSnapshot(
+    internal static bool ClassifySourceSnapshot(
         bool sourceMissing,
         bool self,
         bool isPlayer,
@@ -691,15 +346,13 @@ internal static class CharacterDropKillerFilter
     {
         if (sourceMissing || self)
         {
-            return Attribution.Rejected;
+            return false;
         }
 
         return isPlayer ||
                isTamed ||
                faction == Character.Faction.Players ||
-               faction == Character.Faction.PlayerSpawned
-            ? Attribution.Allowed
-            : Attribution.Rejected;
+               faction == Character.Faction.PlayerSpawned;
     }
 
     private static string GetPrefabName(GameObject gameObject)
@@ -732,13 +385,13 @@ internal static class CharacterDropKillerFilterRpcDamagePatch
     private static void Prefix(
         Character __instance,
         HitData hit,
-        out CharacterDropKillerFilter.RpcDamageScopeState __state)
+        out CharacterDropKillerFilter.RpcContext __state)
     {
         __state = CharacterDropKillerFilter.BeginRpcDamageScope(__instance, hit);
     }
 
     private static Exception? Finalizer(
-        CharacterDropKillerFilter.RpcDamageScopeState __state,
+        CharacterDropKillerFilter.RpcContext __state,
         Exception? __exception)
     {
         CharacterDropKillerFilter.EndRpcDamageScope(__state);
@@ -772,112 +425,59 @@ internal static class CharacterDropKillerFilterGenerateDropListPatch
     new[] { typeof(HitData), typeof(bool), typeof(bool), typeof(HitData.DamageModifier) })]
 internal static class CharacterDropKillerFilterApplyDamagePatch
 {
-    private static void Prefix(
-        Character __instance,
-        HitData hit,
-        out CharacterDropKillerFilter.ApplyDamageState __state)
-    {
-        __state = CharacterDropKillerFilter.BeginApplyDamage(__instance, hit);
-    }
+    private static void Prefix(Character __instance, HitData hit, out float __state) =>
+        __state = CharacterDropKillerFilter.BeforeDirectDamage(__instance, hit);
 
     [HarmonyPriority(Priority.Last)]
-    private static void Postfix(
-        Character __instance,
-        HitData hit,
-        CharacterDropKillerFilter.ApplyDamageState __state)
+    private static void Postfix(Character __instance, HitData hit, float __state, bool __runOriginal)
     {
-        CharacterDropKillerFilter.CompleteApplyDamage(__instance, hit, __state);
-    }
-}
-
-[HarmonyPatch(typeof(Character), nameof(Character.SetHealth), new[] { typeof(float) })]
-internal static class CharacterDropKillerFilterSetHealthPatch
-{
-    private static void Postfix(Character __instance)
-    {
-        CharacterDropKillerFilter.ClearRecoveredDeathCredit(__instance);
+        if (__runOriginal) CharacterDropKillerFilter.AfterDirectDamage(__instance, hit, __state);
     }
 }
 
 [HarmonyPatch(typeof(SE_Poison), nameof(SE_Poison.AddDamage), new[] { typeof(float) })]
 internal static class CharacterDropKillerFilterPoisonSourcePatch
 {
-    private static void Prefix(SE_Poison __instance, float damage, out bool __state)
-    {
-        __state = CharacterDropKillerFilter.WillPoisonReplaceCurrentPool(__instance, damage);
-    }
+    [HarmonyPriority(Priority.Last)]
+    private static void Prefix(SE_Poison __instance, float damage, out bool __state) =>
+        __state = CharacterDropKillerFilter.WillCreditPoison(__instance, damage);
 
     private static void Postfix(SE_Poison __instance, bool __state, bool __runOriginal)
     {
-        CharacterDropKillerFilter.RecordPoisonSource(__instance, __state && __runOriginal);
+        if (__state && __runOriginal) CharacterDropKillerFilter.AfterAcceptedEffect(__instance);
     }
 }
 
 [HarmonyPatch(typeof(SE_Burning), nameof(SE_Burning.AddFireDamage), new[] { typeof(float) })]
 internal static class CharacterDropKillerFilterFireSourcePatch
 {
-    private static void Prefix(SE_Burning __instance, out bool __state)
+    private static void Postfix(SE_Burning __instance, float damage, bool __result, bool __runOriginal)
     {
-        __state = CharacterDropKillerFilter.IsFirePoolEmpty(__instance);
-    }
-
-    private static void Postfix(SE_Burning __instance, bool __state, bool __result)
-    {
-        CharacterDropKillerFilter.RecordFireSource(__instance, __state, __result);
+        if (__runOriginal && __result && damage > 0f) CharacterDropKillerFilter.AfterAcceptedEffect(__instance);
     }
 }
 
 [HarmonyPatch(typeof(SE_Burning), nameof(SE_Burning.AddSpiritDamage), new[] { typeof(float) })]
 internal static class CharacterDropKillerFilterSpiritSourcePatch
 {
-    private static void Prefix(SE_Burning __instance, out bool __state)
+    private static void Postfix(SE_Burning __instance, float damage, bool __result, bool __runOriginal)
     {
-        __state = CharacterDropKillerFilter.IsSpiritPoolEmpty(__instance);
-    }
-
-    private static void Postfix(SE_Burning __instance, bool __state, bool __result)
-    {
-        CharacterDropKillerFilter.RecordSpiritSource(__instance, __state, __result);
+        if (__runOriginal && __result && damage > 0f) CharacterDropKillerFilter.AfterAcceptedEffect(__instance);
     }
 }
 
-[HarmonyPatch(typeof(SE_Poison), nameof(SE_Poison.UpdateStatusEffect), new[] { typeof(float) })]
-internal static class CharacterDropKillerFilterPoisonTickPatch
+[HarmonyPatch(typeof(Character), nameof(Character.OnPreDeathAnim))]
+internal static class CharacterDropContributionAnimationPatch
 {
-    [HarmonyPriority(Priority.First)]
-    private static void Prefix(
-        SE_Poison __instance,
-        out CharacterDropKillerFilter.DelayedDamageTickScopeState __state)
-    {
-        __state = CharacterDropKillerFilter.BeginPoisonDamageTick(__instance);
-    }
-
-    private static Exception? Finalizer(
-        CharacterDropKillerFilter.DelayedDamageTickScopeState __state,
-        Exception? __exception)
-    {
-        CharacterDropKillerFilter.EndDelayedDamageTick(__state);
-        return __exception;
-    }
+    private static void Prefix(Character __instance) => CharacterDropKillerFilter.FreezeAnimatedDeath(__instance);
 }
 
-[HarmonyPatch(typeof(SE_Burning), nameof(SE_Burning.UpdateStatusEffect), new[] { typeof(float) })]
-internal static class CharacterDropKillerFilterBurningTickPatch
+[HarmonyPatch(typeof(Character), nameof(Character.SetHealth), new[] { typeof(float) })]
+internal static class CharacterDropKillerFilterSetHealthPatch
 {
-    [HarmonyPriority(Priority.First)]
-    private static void Prefix(
-        SE_Burning __instance,
-        out CharacterDropKillerFilter.DelayedDamageTickScopeState __state)
+    private static void Postfix(Character __instance, float health, bool __runOriginal)
     {
-        __state = CharacterDropKillerFilter.BeginBurningDamageTick(__instance);
-    }
-
-    private static Exception? Finalizer(
-        CharacterDropKillerFilter.DelayedDamageTickScopeState __state,
-        Exception? __exception)
-    {
-        CharacterDropKillerFilter.EndDelayedDamageTick(__state);
-        return __exception;
+        if (__runOriginal) CharacterDropKillerFilter.UnfreezeIfRecovered(__instance, health);
     }
 }
 

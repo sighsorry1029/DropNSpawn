@@ -1082,161 +1082,157 @@ namespace DropNSpawn.Tests
             }
         }
 
-        private static Character attributionTarget;
-        private static Character attributionAttacker;
-        private static Character attributionPlayer;
         private static Type attributionFilter;
-        private static float attributionHealth;
-        private static int attributionIdentityReads;
+        private static long creditClock, creditEpoch;
+        private static bool creditEnabled;
+        private static readonly ZDOID CreditPlayer = new ZDOID(9812346L, 95183);
+        private static readonly ZDOID CreditSummon = new ZDOID(9812346L, 95184);
+        private static bool AttributionEqual(UnityEngine.Object a, UnityEngine.Object b) => ReferenceEquals(a, b);
+        private static bool AttributionDifferent(UnityEngine.Object a, UnityEngine.Object b) => !ReferenceEquals(a, b);
+        private static long CreditClock() => creditClock;
+        private static long CreditEpoch() => creditEpoch;
+        private static bool CreditEnabled() => creditEnabled;
+        private static bool AnimationHash(string __0, ref int __result) { __result = __0.GetStableHashCode(); return false; }
+        private static bool CreditSource(HitData hit, Character target) => (bool)attributionFilter.GetMethod("ClassifySourceSnapshot", All).Invoke(null,
+            new object[] { hit.m_attacker.IsNone(), hit.m_attacker == target.GetZDOID(), hit.m_attacker == CreditPlayer, false,
+                hit.m_attacker == CreditSummon ? Character.Faction.PlayerSpawned : Character.Faction.ForestMonsters });
 
-        private static void CheckKillerAttribution(Assembly mod)
+        private static IEnumerable<CodeInstruction> IsolateAttributionCalls(IEnumerable<CodeInstruction> instructions)
         {
-            Type type = mod.GetType("DropNSpawn.CharacterDropKillerFilter", true);
-            attributionFilter = type;
-            Type outcome = type.GetNestedType("Attribution", All);
-            object allowed = Enum.Parse(outcome, "Allowed");
-            object rejected = Enum.Parse(outcome, "Rejected");
-            object unknown = Enum.Parse(outcome, "Unknown");
-            object Call(string name, params object[] args) => type.GetMethod(name, All).Invoke(null, args);
-            object Read(object value, string name) => value.GetType().GetProperty(name, All).GetValue(value);
-            var isolation = new Harmony("DropNSpawn.isolated.dot");
-            try
+            foreach (var il in instructions)
             {
-                // Execute the shipped methods; Unity identity/health/source lookup and the
-                // enabled setting are fixtures. No game assemblies or source algorithms are copied.
-                foreach (MethodInfo method in type.GetMethods(All | BindingFlags.DeclaredOnly).Where(m => m.IsStatic &&
-                    m.Name != "ClassifySource" && m.Name != "GetPrefabName" && m.Name != "BeginDeathScope" && m.Name != "ShouldSuppressDeathCallback"))
-                    isolation.Patch(method, transpiler: new HarmonyMethod(typeof(CompatibilityProbe), nameof(IsolateAttributionCalls)));
-                isolation.Patch(type.GetMethod("EnsureEnabled", All),
-                    prefix: new HarmonyMethod(typeof(CompatibilityProbe), nameof(AttributionEnabled)));
-                attributionTarget = (Character)FormatterServices.GetUninitializedObject(typeof(Character));
-                var player = (Character)FormatterServices.GetUninitializedObject(typeof(Character));
-                attributionPlayer = player;
-                var hostile = (Character)FormatterServices.GetUninitializedObject(typeof(Character));
-                hostile.m_faction = Character.Faction.ForestMonsters;
-                var summon = (Character)FormatterServices.GetUninitializedObject(typeof(Character));
-                summon.m_faction = Character.Faction.PlayerSpawned;
-                var poison = (SE_Poison)FormatterServices.GetUninitializedObject(typeof(SE_Poison));
-                poison.m_character = attributionTarget;
-                var burning = (SE_Burning)FormatterServices.GetUninitializedObject(typeof(SE_Burning));
-                burning.m_character = attributionTarget;
-                attributionHealth = 100f;
-                void Source(Character source, string method, StatusEffect status, params object[] rest)
+                if (il.operand is MethodInfo m)
                 {
-                    attributionAttacker = source;
-                    object scope = Call("BeginRpcDamageScope", attributionTarget, new HitData());
-                    try { Call(method, new object[] { status }.Concat(rest).ToArray()); }
-                    finally { Call("EndRpcDamageScope", scope); }
+                    string replacement = m.DeclaringType == attributionFilter ?
+                        (m.Name == "Enabled" ? nameof(CreditEnabled) : m.Name == "get_Now" ? nameof(CreditClock) : m.Name == "get_Epoch" ? nameof(CreditEpoch) :
+                         m.Name == "IsAlignedSource" ? nameof(CreditSource) : null) : m.DeclaringType == typeof(UnityEngine.Object) ?
+                        (m.Name == "op_Equality" ? nameof(AttributionEqual) : m.Name == "op_Inequality" ? nameof(AttributionDifferent) : null) : null;
+                    if (replacement != null) { il.opcode = OpCodes.Call; il.operand = typeof(CompatibilityProbe).GetMethod(replacement, All); }
                 }
-                object Tick(StatusEffect status, HitData hit)
-                {
-                    object scope = Call(status is SE_Poison ? "BeginPoisonDamageTick" : "BeginBurningDamageTick", status);
-                    try { return Call("BeginApplyDamage", attributionTarget, hit); }
-                    finally { Call("EndDelayedDamageTick", scope); }
-                }
-                var poisonHit = new HitData { m_hitType = HitData.HitType.Poisoned };
-                poisonHit.m_damage.m_poison = 5f;
-                var fireHit = new HitData { m_hitType = HitData.HitType.Burning };
-                fireHit.m_damage.m_fire = 5f;
-                Check(Call("MergeAttribution", allowed, rejected).Equals(allowed) &&
-                      Call("MergeAttribution", unknown, allowed).Equals(allowed), "known contribution survives hostile/unknown mixture");
-                Check((bool)Call("ShouldSuppress", true, false, false, Call("MergeAttribution", unknown, rejected)), "unknown/hostile alone stays denied");
-                Source(player, "RecordPoisonSource", poison, true);
-                typeof(SE_Poison).GetField("m_damageLeft", All).SetValue(poison, 10f);
-                bool weaker = (bool)Call("WillPoisonReplaceCurrentPool", poison, 4f);
-                Source(hostile, "RecordPoisonSource", poison, weaker);
-                Check(Read(Tick(poison, poisonHit), "Attribution").Equals(allowed), "rejected weaker poison preserves player's pool");
-                Source(hostile, "RecordPoisonSource", poison, (bool)Call("WillPoisonReplaceCurrentPool", poison, 12f));
-                Check(Read(Tick(poison, poisonHit), "Attribution").Equals(rejected), "replacement poison discards past player contribution");
-                Source(summon, "RecordPoisonSource", poison, true);
-                typeof(SE_Poison).GetField("m_damageLeft", All).SetValue(poison, 0f);
-                Check(Read(Tick(poison, poisonHit), "Attribution").Equals(allowed), "PlayerSpawned last poison tick still qualifies at zero remaining damage");
-
-                attributionIdentityReads = 0;
-                for (int i = 0; i < 100; i++)
-                    Call("EndDelayedDamageTick", Call("BeginPoisonDamageTick", poison));
-                Check(attributionIdentityReads == 0, "100 non-damaging status updates perform zero ledger identity lookups");
-                object frozen = Tick(poison, poisonHit);
-                Check(attributionIdentityReads == 1, "actual DoT hit performs one ledger identity lookup");
-                Source(hostile, "RecordPoisonSource", poison, true);
-                // Nested/unrelated scopes and later source replacement cannot change this hit.
-                object outer = Call("BeginPoisonDamageTick", poison);
-                try
-                {
-                    object inner = Tick(burning, fireHit);
-                    object restored = Call("BeginApplyDamage", attributionTarget, poisonHit);
-                    Check(Read(inner, "Attribution").Equals(unknown) && (bool)Read(restored, "Delayed") &&
-                          Read(restored, "Attribution").Equals(rejected), "nested burning scope restores outer poison attribution");
-                }
-                finally { Call("EndDelayedDamageTick", outer); }
-                attributionHealth = 0f;
-                typeof(Character).GetField("m_lastHit", All).SetValue(attributionTarget, poisonHit);
-                Call("CompleteApplyDamage", attributionTarget, poisonHit, frozen);
-                Check(Call("GetPendingDeathAttribution", attributionTarget).Equals(allowed), "lethal credit consumes the pre-damage snapshot");
-                attributionHealth = 100f;
-                Call("ClearRecoveredDeathCredit", attributionTarget);
-                Check(Call("GetPendingDeathAttribution", attributionTarget).Equals(unknown), "recovery clears lethal credit");
-
-                Source(hostile, "RecordFireSource", burning, true, true);
-                Source(player, "RecordSpiritSource", burning, true, true);
-                Check(Read(Tick(burning, fireHit), "Attribution").Equals(rejected), "fire-only hit cannot borrow an unrelated player's spirit pool");
-                Source(player, "RecordFireSource", burning, false, true);
-                Check(Read(Tick(burning, fireHit), "Attribution").Equals(allowed), "lethal mixed fire retains a confirmed contribution");
-                Source(hostile, "RecordFireSource", burning, true, true);
-                Check(Read(Tick(burning, fireHit), "Attribution").Equals(rejected), "empty/restarted fire pool forgets previous contributions");
-                var replacement = (SE_Burning)FormatterServices.GetUninitializedObject(typeof(SE_Burning));
-                replacement.m_character = attributionTarget;
-                Check(Read(Tick(replacement, fireHit), "Attribution").Equals(unknown), "replacement status cannot inherit stale evidence");
-                var direct = new HitData();
-                attributionAttacker = hostile;
-                object directState = Call("BeginApplyDamage", attributionTarget, direct);
-                attributionHealth = 0f;
-                typeof(Character).GetField("m_lastHit", All).SetValue(attributionTarget, direct);
-                Call("CompleteApplyDamage", attributionTarget, direct, directState);
-                Check(Call("GetPendingDeathAttribution", attributionTarget).Equals(rejected), "direct hostile lethal hit ignores other active player DoT");
-                Call("ForgetCharacter", attributionTarget);
-                Check(Call("GetPendingDeathAttribution", attributionTarget).Equals(unknown), "destroy/death cleanup removes attribution");
-            }
-            finally
-            {
-                ((System.Collections.IDictionary)type.GetField("DelayedDamageLedgers", All).GetValue(null)).Clear();
-                ((System.Collections.IDictionary)type.GetField("PendingDeathCredits", All).GetValue(null)).Clear();
-                isolation.UnpatchSelf();
-                attributionTarget = attributionAttacker = attributionPlayer = null;
+                yield return il;
             }
         }
 
-        private static bool AttributionEnabled(ref bool __result) { __result = true; return false; }
-        private static int AttributionIdentity(UnityEngine.Object value) { attributionIdentityReads++; return RuntimeHelpers.GetHashCode(value); }
-        private static bool AttributionEqual(UnityEngine.Object a, UnityEngine.Object b) => ReferenceEquals(a, b);
-        private static bool AttributionDifferent(UnityEngine.Object a, UnityEngine.Object b) => !ReferenceEquals(a, b);
-        private static float AttributionHealth(Character value) => ReferenceEquals(value, attributionTarget) ? attributionHealth : 100f;
-        private static bool AttributionPlayer(Character value) => ReferenceEquals(value, attributionPlayer);
-        private static bool AttributionTamed(Character value) => false;
-        private static Character AttributionAttacker(HitData hit) => attributionAttacker;
-        private static int AttributionSource(HitData hit, Character target) => (int)attributionFilter.GetMethod("ClassifySourceSnapshot", All).Invoke(null,
-            new object[] { ReferenceEquals(attributionAttacker, null), ReferenceEquals(attributionAttacker, target),
-                AttributionPlayer(attributionAttacker), false, attributionAttacker.m_faction });
-        private static IEnumerable<CodeInstruction> IsolateAttributionCalls(IEnumerable<CodeInstruction> instructions)
+        private static void CheckKillerAttribution(Assembly mod)
         {
-            foreach (CodeInstruction instruction in instructions)
+            var type = attributionFilter = mod.GetType("DropNSpawn.CharacterDropKillerFilter", true);
+            object Call(string name, params object[] args) => type.GetMethod(name, All).Invoke(null, args);
+            var isolation = new Harmony("DropNSpawn.isolated.recent-credit");
+            var net = AccessTools.Field(typeof(ZNet), "m_instance"); object previousNet = net.GetValue(null);
+            var world = AccessTools.Field(typeof(ZDOMan), "s_instance"); object previousWorld = world.GetValue(null);
+            var fakeNet = (ZNet)FormatterServices.GetUninitializedObject(typeof(ZNet));
+            var isServer = AccessTools.Field(typeof(ZNet), "m_isServer"); object previousServer = isServer.GetValue(null);
+            Character OwnerFor(uint id, out ZDO zdo)
             {
-                if (instruction.operand is MethodInfo method)
-                {
-                    string replacement = method.DeclaringType == typeof(UnityEngine.Object)
-                        ? method.Name == "GetInstanceID" ? nameof(AttributionIdentity) :
-                          method.Name == "op_Equality" ? nameof(AttributionEqual) :
-                          method.Name == "op_Inequality" ? nameof(AttributionDifferent) : null
-                        : method.DeclaringType == typeof(Character)
-                        ? method.Name == "GetHealth" ? nameof(AttributionHealth) :
-                          method.Name == "IsPlayer" ? nameof(AttributionPlayer) :
-                          method.Name == "IsTamed" ? nameof(AttributionTamed) : null
-                        : method.DeclaringType == typeof(HitData) && method.Name == "GetAttacker" ? nameof(AttributionAttacker)
-                        : method.DeclaringType == attributionFilter && method.Name == "ClassifySource" ? nameof(AttributionSource) : null;
-                    if (replacement != null) { instruction.opcode = OpCodes.Call; instruction.operand = typeof(CompatibilityProbe).GetMethod(replacement, All); }
-                }
-                yield return instruction;
+                zdo = (ZDO)FormatterServices.GetUninitializedObject(typeof(ZDO));
+                zdo.m_uid = new ZDOID(9812346L, id);
+                AccessTools.Property(typeof(ZDO), "Owner").SetValue(zdo, true);
+                AccessTools.Property(typeof(ZDO), "Valid").SetValue(zdo, true);
+                var view = (ZNetView)FormatterServices.GetUninitializedObject(typeof(ZNetView));
+                AccessTools.Field(typeof(ZNetView), "m_zdo").SetValue(view, zdo);
+                var target = (Character)FormatterServices.GetUninitializedObject(typeof(Character));
+                AccessTools.Field(typeof(Character), "m_nview").SetValue(target, view);
+                return target;
             }
+            try
+            {
+                net.SetValue(null, fakeNet);
+                isServer.SetValue(null, true);
+                world.SetValue(null, FormatterServices.GetUninitializedObject(typeof(ZDOMan)));
+                // Character's static animation IDs require the Unity animator, absent in this host.
+                isolation.Patch(AccessTools.Method(typeof(ZSyncAnimation), "GetHash"), prefix: new HarmonyMethod(typeof(CompatibilityProbe), nameof(AnimationHash)));
+                RuntimeHelpers.RunClassConstructor(typeof(Character).TypeHandle);
+                foreach (string name in new[] { "OwnedZdo", "BeginRpcDamageScope", "BeforeDirectDamage", "AfterDirectDamage", "RecordHit", "AfterAcceptedEffect", "FreezeAnimatedDeath", "UnfreezeIfRecovered" })
+                    isolation.Patch(type.GetMethod(name, All), transpiler: new HarmonyMethod(typeof(CompatibilityProbe), nameof(IsolateAttributionCalls)));
+                const long sec = TimeSpan.TicksPerSecond;
+                creditEnabled = false; creditEpoch = 17; creditClock = 100 * sec;
+                var victim = OwnerFor(95181, out ZDO row);
+                var foe = new ZDOID(9812346L, 95185);
+                bool Has(ZDO which, long when) => (bool)Call("HasCredit", which, creditEpoch, when);
+                void Hit(ZDOID source, float amount, HitData.HitType kind = default, bool accepted = true)
+                {
+                    var hit = new HitData { m_attacker = source, m_hitType = kind };
+                    row.Set(ZDOVars.s_health, 100f);
+                    float before = (float)Call("BeforeDirectDamage", victim, hit);
+                    if (accepted) AccessTools.Field(typeof(Character), "m_lastHit").SetValue(victim, hit);
+                    row.Set(ZDOVars.s_health, 100f - amount);
+                    Call("AfterDirectDamage", victim, hit, before);
+                }
+                Hit(CreditPlayer, 5);
+                Check(!Has(row, creditClock), "disabled filter does not accumulate contributions");
+                creditEnabled = true;
+                Check((bool)Call("ClassifySourceSnapshot", false, false, false, false, Character.Faction.Players) &&
+                      (bool)Call("ClassifySourceSnapshot", false, false, false, true, Character.Faction.ForestMonsters) &&
+                      !(bool)Call("ClassifySourceSnapshot", false, true, true, true, Character.Faction.Players),
+                      "existing Players/tamed eligibility and self-damage exclusion retained");
+                Hit(CreditPlayer, 0); Hit(foe, 5); Hit(CreditPlayer, 5, accepted:false);
+                Check(!Has(row, creditClock), "blocked, unrelated HP loss or hostile damage alone cannot start credit");
+                Hit(CreditPlayer, 5);
+                creditClock = 101*sec - 1; Hit(CreditSummon, 5);
+                Check(Has(row, 161*sec) && !Has(row, 161*sec+1) && !Has(row, 100*sec-1),
+                    "player and summon share the recorded hit; 61s inclusive, no future credit");
+                creditClock = 140*sec; Hit(CreditSummon, 5);
+                creditClock = 190*sec; Hit(foe, 5); Hit(CreditPlayer, 1, HitData.HitType.Burning); Hit(ZDOID.None, 1, HitData.HitType.Poisoned);
+                Check(Has(row, 201*sec) && !Has(row, 201*sec+1), "summon refreshes, hostile and effect ticks do not extend credit");
+                var poison = (SE_Poison)FormatterServices.GetUninitializedObject(typeof(SE_Poison)); poison.m_character = victim;
+                AccessTools.Field(typeof(SE_Poison), "m_damageLeft").SetValue(poison, 9f);
+                object scope = Call("BeginRpcDamageScope", victim, new HitData { m_attacker = CreditPlayer });
+                try
+                {
+                    Check(!(bool)Call("WillCreditPoison", poison, 1f) && (bool)Call("WillCreditPoison", poison, 10f), "rejected weaker poison is not a contribution");
+                    var nested = Call("BeginRpcDamageScope", victim, new HitData());
+                    Check(!(bool)Call("WillCreditPoison", poison, 10f), "anonymous nested effect cannot borrow the outer attacker's credit");
+                    Call("EndRpcDamageScope", nested);
+                    Call("AfterAcceptedEffect", poison);
+                }
+                finally { Call("EndRpcDamageScope", scope); }
+                creditClock = 230*sec; Call("AfterAcceptedEffect", poison);
+                Check(Has(row, 251*sec) && !Has(row, 251*sec+1), "pure accepted DoT starts a window; later unscoped tick does not refresh it");
+                AccessTools.Property(typeof(ZDO), "Owner").SetValue(row, false); Hit(CreditPlayer, 5);
+                Check(!Has(row, 251*sec+1), "non-owner does not renew ZDO mark");
+                victim = OwnerFor(95181, out ZDO newOwner); row = newOwner;
+                Check(Has(row, creditClock), "new owner wrapper with same ZDOID sees prior contribution");
+                OwnerFor(95182, out ZDO other); Check(!Has(other, creditClock), "unrelated victim has no mark");
+                // Exercise the writer against a real ZDO without unrelated HP revisions.
+                void Mark(long at) => Call("Mark", other, creditEpoch, at);
+                Mark(1);
+                Check(Has(other, 1), "first mark is immediate even before the clock reaches one second");
+                uint revision = other.DataRevision;
+                Mark(sec / 2); Mark(sec);
+                Check(other.DataRevision == revision, "repeated hits before one full second do not dirty the ZDO");
+                Mark(sec + 1);
+                Check(other.DataRevision == revision + 1 && Has(other, 62*sec + 1), "exactly one second writes one fresh timestamp");
+                creditEpoch++;
+                Mark(sec + 2);
+                Check(Has(other, 62*sec + 2), "first hit after a filter reset ignores the old epoch's throttle");
+                Mark(sec);
+                Check(Has(other, sec) && !Has(other, 62*sec + 1), "clock rollback accepts the new hit rather than leaving a future mark");
+                creditEpoch--;
+                creditEpoch++; Check(!Has(row, creditClock), "world/config epoch invalidates old marks"); creditEpoch--;
+                AccessTools.Field(typeof(Character), "m_isDead").SetValue(victim, true); row.Set(ZDOVars.s_health, 0f);
+                Call("FreezeAnimatedDeath", victim); creditClock = 300*sec;
+                Check(Has(row, creditClock), "confirmed death within window still grants after delayed animation");
+                row.Set(ZDOVars.s_health, 5f); Call("UnfreezeIfRecovered", victim, 5f);
+                AccessTools.Field(typeof(Character), "m_isDead").SetValue(victim, false);
+                Check(!Has(row, creditClock), "recovery does not extend a previously frozen contribution");
+                var burning = (SE_Burning)FormatterServices.GetUninitializedObject(typeof(SE_Burning)); burning.m_character = victim;
+                var fire = mod.GetType("DropNSpawn.CharacterDropKillerFilterFireSourcePatch", true).GetMethod("Postfix", All);
+                var spirit = mod.GetType("DropNSpawn.CharacterDropKillerFilterSpiritSourcePatch", true).GetMethod("Postfix", All);
+                scope = Call("BeginRpcDamageScope", victim, new HitData { m_attacker = CreditPlayer });
+                try
+                {
+                    fire.Invoke(null, new object[] { burning, 2f, false, true });
+                    spirit.Invoke(null, new object[] { burning, 2f, true, false });
+                    Check(!Has(row, creditClock), "rejected fire or skipped original spirit application never refreshes");
+                    fire.Invoke(null, new object[] { burning, 2f, true, true });
+                    Check(Has(row, creditClock + 61*sec), "accepted fire starts the window");
+                    creditClock += sec;
+                    spirit.Invoke(null, new object[] { burning, 1f, true, true });
+                    Check(Has(row, creditClock + 61*sec), "accepted spirit refreshes the window");
+                }
+                finally { Call("EndRpcDamageScope", scope); }
+            }
+            finally { isolation.UnpatchSelf(); net.SetValue(null, previousNet); world.SetValue(null, previousWorld); isServer.SetValue(null, previousServer); attributionFilter = null; }
         }
 
         private static void CheckCreatureSpawnerLimits(Assembly mod)

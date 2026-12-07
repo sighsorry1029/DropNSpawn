@@ -56,22 +56,23 @@ internal static class CharacterDropGlobalConfig
 
     internal static void Bind(DropNSpawnPlugin plugin)
     {
+        CharacterDropKillerFilter.Initialize();
         _requirePlayerAlignedKiller = plugin.BindConfigEntry(
             "2 - Character",
             "require player-aligned killer for character drops",
             DropNSpawnPlugin.Toggle.Off,
-            "If on, a non-player CharacterDrop requires a Player, a tamed character, or a character in the Players or PlayerSpawned faction as its lethal source. A lethal poison, fire, or spirit tick also qualifies if its active damage pool contains a confirmed player-aligned contribution, even mixed with hostile or unknown damage. Unrelated active effects do not qualify direct or environmental deaths; unknown-only damage is denied. Applies to vanilla and YAML-driven CharacterDrop independently of Enable Character Overrides. Prefabs in player-aligned killer character drop blacklist are exempt.",
+            "If on, a non-player creature drops loot only if a player, tamed creature, or member of the Players or PlayerSpawned faction recently contributed damage. The 60-second window includes one extra second of grace because repeated hits on the same creature are recorded at most once per second. The final blow and the attacker's distance do not matter. Applying poison, fire or spirit damage counts; automatic ticks do not refresh the timer. Applies to vanilla and YAML CharacterDrop independently of Enable Character Overrides. Listed victim prefabs are exempt.",
             synchronizedSetting: true,
-            configManagerOrder: 600);
+            configManagerOrder: 600, displayName: "Require recent player-aligned damage for character drops");
         _requirePlayerAlignedKiller.SettingChanged += (_, _) =>
-            CharacterDropKillerFilter.NotifyConfigurationChanged();
+            CharacterDropKillerFilter.RefreshEpoch();
         _playerAlignedKillerBlacklistEntry = plugin.BindConfigEntry(
             "2 - Character",
             "player-aligned killer character drop blacklist",
             "",
-            "Comma, semicolon, or newline separated victim creature prefab names, not dropped item names. Listed creatures are exempt from the player-aligned killer requirement for both original and YAML CharacterDrop, regardless of Enable Character Overrides. YAML drop-row fields do not override this exception. Other loot rules still apply. Case-insensitive; empty means no exceptions. Example: Blob,Deathsquito",
+            "Victim creature prefabs exempt from the 60-second damage requirement for vanilla and YAML CharacterDrop. Other loot rules still apply. Separate names with commas, semicolons or newlines. Case-insensitive; empty means no exceptions. Example: Blob,Deathsquito",
             synchronizedSetting: true,
-            configManagerOrder: 590);
+            configManagerOrder: 590, displayName: "Recent damage requirement: exempt creature prefabs");
         _onePerPlayerNearbyRange = plugin.BindConfigEntry(
             "2 - Character",
             "OnePerPlayer drop check range",

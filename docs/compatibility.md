@@ -26,7 +26,7 @@ Turn off both related domains only if the other mod manages both features. For e
 
 Turning a domain off keeps its YAML files and removes DNS's overrides using the captured baseline. That baseline may already contain other mods' changes; it is not guaranteed to be an untouched vanilla table. These settings reduce overlapping control, not a guarantee that every load order or live reload combination is compatible.
 
-Character Overrides is not a master switch for every loot feature. Global loot scaling, instant ragdoll loot and the player-aligned killer filter have separate settings under `2 - Character`. Turn those off or select their vanilla modes too if you want the other mod to control all loot behavior. [Character rules and exceptions](override-logic-guide.md#character).
+Character Overrides is not a master switch for every loot feature. Global loot scaling, instant ragdoll loot and the recent player-aligned damage requirement have separate settings under `2 - Character`. Turn those off or select their vanilla modes too if you want the other mod to control all loot behavior. [Character rules and exceptions](override-logic-guide.md#character).
 
 ## Expand World Data
 

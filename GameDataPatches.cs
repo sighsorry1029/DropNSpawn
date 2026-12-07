@@ -2,6 +2,12 @@ using HarmonyLib;
 
 namespace DropNSpawn;
 
+[HarmonyPatch(typeof(ZNet), "Start")]
+internal static class CharacterDropContributionWorldStartPatch
+{
+    private static void Postfix() => CharacterDropKillerFilter.RefreshEpoch();
+}
+
 [HarmonyPatch(typeof(ZNetScene), "Awake")]
 internal static class ZNetSceneAwakePatch
 {

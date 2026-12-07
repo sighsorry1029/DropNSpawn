@@ -123,7 +123,7 @@ internal sealed class PluginBootstrapCoordinator
             DropNSpawnPlugin.Toggle.On,
             "Apply DNS creature-drop YAML. Off removes DNS overrides and keeps your YAML files; DNS stacking and nearby OnePerPlayer adjustments also stop.\n" +
             "Use Off if Drop That! or MonsterDB manages creature drops. MonsterDB stat or appearance edits alone do not require Off.\n" +
-            "Global loot scaling, instant loot and the player-aligned killer filter have their own settings under 2 - Character.",
+            "Global loot scaling, instant loot and the recent player-aligned damage requirement have their own settings under 2 - Character.",
             synchronizedSetting: true,
             configManagerOrder: 700);
         PluginBoundSettings.EnableObjectOverrides = _host.BindConfigEntry(

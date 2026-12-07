@@ -1,3 +1,9 @@
+## 1.5.1 — Recent damage qualifies creatures for loot
+
+- The optional character drop filter no longer requires the killing blow. If a player, tamed creature, or creature in the Players or PlayerSpawned faction damages a mob, it can drop loot even if another source finishes it. The attacker does not need to stay nearby.
+- The window is 60 seconds, with one extra second of grace because each victim records repeat hits at most once per second. Applying poison, fire or spirit damage counts; later automatic ticks do not refresh credit. A confirmed death keeps its credit through the death animation.
+- The filter is still off by default. Existing cfg values and exempt victim prefabs are preserved. It applies to vanilla and YAML character drops independently of **Enable Character Overrides**. Update the server and clients together.
+
 ## 1.5.0 — World spawn multipliers and Path of Valheiman compatibility
 
 - **Upgrade:** Move any rules from `DNS_spawnintervals.yml` to `DNS_spawnsystem.globaltweaks.yml`. For example, `Meadows: 0.5` becomes `Meadows: [0.5]`. The old file is left untouched but no longer applied. Update the server and clients together.
