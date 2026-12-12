@@ -64,8 +64,10 @@ internal static class PathOfValheimanSpawnCompatibility
         {
             if (!seen.Add(method)) return true;
             if (method.GetMethodBody() == null) return false;
-            foreach (var op in PatchProcessor.GetOriginalInstructions(method))
+            var instructions = PatchProcessor.GetOriginalInstructions(method);
+            for (int i = 0; i < instructions.Count; i++)
             {
+                var op = instructions[i];
                 if (op.opcode == OpCodes.Stfld && op.operand is FieldInfo f)
                 {
                     if (f.DeclaringType == typeof(Row)) fields.Add(f.Name);
@@ -80,7 +82,11 @@ internal static class PathOfValheimanSpawnCompatibility
                     if (op.operand is not MethodBase called) return false;
                     var t = called.DeclaringType;
                     if (t == cache && cache != null && called.Name is "TryGetValue" or "set_Item") continue;
-                    if ((t == typeof(UnityEngine.Mathf) && called.Name is "Clamp" or "Max" or "RoundToInt" or "Lerp") ||
+                    // PoV's biome curve reads a level into a local. TryGetValue writes its out
+                    // argument; skipping the call must not suppress a write to shared storage.
+                    if (t == typeof(Dictionary<Heightmap.Biome, int>) && called.Name == "TryGetValue" && i > 0 &&
+                        (instructions[i - 1].opcode == OpCodes.Ldloca_S || instructions[i - 1].opcode == OpCodes.Ldloca)) continue;
+                    if ((t == typeof(UnityEngine.Mathf) && called.Name is "Clamp" or "Clamp01" or "Max" or "RoundToInt" or "Lerp") ||
                         (t == typeof(object) && called.IsConstructor) ||
                         (t == typeof(UnityEngine.Object) && called.Name is "op_Inequality" or "op_Equality") ||
                         (t == typeof(UnityEngine.GameObject) && called.Name == "GetComponent") ||

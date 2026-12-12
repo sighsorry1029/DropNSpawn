@@ -1,3 +1,8 @@
+## 1.5.2 — Path of Valheiman spawn density
+
+- Updated compatibility with Path of Valheiman's biome-based pack sizes. With `Enable SpawnSystem Overrides` on, DropNSpawn controls natural spawn density. With it off, Path of Valheiman applies its usual adjustments.
+- Existing YAML rules, Hall spawn restrictions and Mirror encounters stay unchanged. Restart the server and clients after switching which mod controls density.
+
 ## 1.5.1 — Recent damage qualifies creatures for loot
 
 - The optional character drop filter no longer requires the killing blow. If a player, tamed creature, or creature in the Players or PlayerSpawned faction damages a mob, it can drop loot even if another source finishes it. The attacker does not need to stay nearby.

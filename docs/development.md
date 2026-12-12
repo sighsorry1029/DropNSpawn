@@ -76,6 +76,8 @@ The additional isolated Mono check uses the installed game's Mono runtime and Ha
 & .\tools\DropNSpawn.MonoChecks\Run.ps1 -EwdDll 'C:\path\to\ExpandWorldData.dll'
 # Truly absent optional dependency: no EWD DLL is copied to the isolated folder.
 & .\tools\DropNSpawn.MonoChecks\Run.ps1 -WithoutEwd
+# Verify the natural spawn density gate with an original Path of Valheiman DLL.
+& .\tools\DropNSpawn.MonoChecks\Run.ps1 -WithoutEwd -PovDll 'C:\path\to\PathOfValheiman.dll'
 # Optional EpicLoot callback integration (DLL copied only to the test folder):
 & .\tools\DropNSpawn.MonoChecks\Run.ps1 -WithoutEwd -EpicLootDll 'C:\path\to\EpicLoot.dll'
 # Optional ESP timer-reader IL and runtime adapter checks (no HUD scene):

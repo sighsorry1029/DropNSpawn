@@ -6,6 +6,7 @@ param(
     [string] $StartupAcceleratorDll = '',
     [string] $EpicLootDll = '',
     [string] $EspDll = '',
+    [string] $PovDll = '',
     [switch] $EwdHandoffFailure,
     [switch] $WithoutEwd
 )
@@ -38,6 +39,7 @@ if (!$WithoutEwd) { Copy-Item -LiteralPath $EwdDll -Destination (Join-Path $dire
 if ($StartupAcceleratorDll) { Copy-Item -LiteralPath $StartupAcceleratorDll -Destination (Join-Path $directory 'StartupAccelerator.dll') }
 if ($EpicLootDll) { Copy-Item -LiteralPath $EpicLootDll -Destination (Join-Path $directory 'EpicLoot.dll') }
 if ($EspDll) { Copy-Item -LiteralPath $EspDll -Destination (Join-Path $directory 'ESP.dll') }
+if ($PovDll) { Copy-Item -LiteralPath $PovDll -Destination (Join-Path $directory 'PathOfValheiman.dll') }
 if ($EwdHandoffFailure) { New-Item -ItemType File -Path (Join-Path $directory 'ewd-handoff-failure') | Out-Null }
 # EWD 1.73 has an external YAML dependency; this remains a test-folder copy only.
 Copy-Item -LiteralPath "$PSScriptRoot\..\..\bin\Debug\YamlDotNet.dll" -Destination $directory

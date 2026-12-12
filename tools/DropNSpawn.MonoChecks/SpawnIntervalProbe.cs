@@ -47,15 +47,17 @@ namespace DropNSpawn.Tests
         private static bool ImportLookup(ref UnityEngine.GameObject __result) { __result = importPrefab; return false; }
         private static string ImportName(UnityEngine.Object obj) => "ImportFixture";
         private static bool ImportEqual(UnityEngine.Object a, UnityEngine.Object b) => ReferenceEquals(a, b);
+        private static bool ImportDifferent(UnityEngine.Object a, UnityEngine.Object b) => !ReferenceEquals(a, b);
         private static IEnumerable<CodeInstruction> IsolateImportScene(IEnumerable<CodeInstruction> code)
         {
             foreach (var il in code)
             {
                 if (il.operand is MethodInfo method && method.DeclaringType == typeof(UnityEngine.Object) &&
-                    (method.Name == "get_name" || method.Name == "op_Equality"))
+                    (method.Name == "get_name" || method.Name == "op_Equality" || method.Name == "op_Inequality"))
                 {
                     il.opcode = OpCodes.Call;
-                    il.operand = typeof(SpawnIntervalProbe).GetMethod(method.Name == "get_name" ? nameof(ImportName) : nameof(ImportEqual), All);
+                    il.operand = typeof(SpawnIntervalProbe).GetMethod(method.Name == "get_name" ? nameof(ImportName) :
+                        method.Name == "op_Equality" ? nameof(ImportEqual) : nameof(ImportDifferent), All);
                 }
                 yield return il;
             }
@@ -116,6 +118,11 @@ namespace DropNSpawn.Tests
                     .Invoke(gateCfg, new object[] { "99 - Domains", "Enable SpawnSystem Overrides", off, "" });
                 Check(!(bool)gate.GetMethod("IsDensityAdjustment", All).Invoke(null, new object[] {
                     typeof(PassiveTree.SpawnDensity).GetMethod("DensityPlusUnrelatedState") }), "do not suppress unrelated provider side effects");
+                bool Accepts(string name) => (bool)gate.GetMethod("IsDensityAdjustment", All).Invoke(null,
+                    new object[] { typeof(PassiveTree.SpawnDensity).GetMethod(name) });
+                Check(Accepts("WithBiomeCurve"), "accept a read-only biome level curve");
+                Check(!Accepts("WithBiomeTableWrite") && !Accepts("WithExternalOut"),
+                    "do not suppress biome table edits or a lookup writing into shared storage");
                 gate.GetMethod("InitializePresent", All).Invoke(null, new object[] { fixture, typeof(SpawnIntervalProbe).Assembly });
                 try
                 {
@@ -147,6 +154,47 @@ namespace DropNSpawn.Tests
                 {
                     gate.GetMethod("Shutdown", All).Invoke(null, new object[] { fixture });
                     domain.SetValue(null, priorDomain);
+                }
+                string povDll = Path.Combine(Path.GetDirectoryName(typeof(SpawnIntervalProbe).Assembly.Location), "PathOfValheiman.dll");
+                if (File.Exists(povDll))
+                {
+                    var pov = Assembly.LoadFrom(povDll);
+                    var apply = (Action<SpawnSystem.SpawnData>)pov.GetType("PassiveTree.SpawnDensity", true)
+                        .GetMethod("Apply", All, null, new[] { typeof(SpawnSystem.SpawnData) }, null)
+                        .CreateDelegate(typeof(Action<SpawnSystem.SpawnData>));
+                    // Even for a null prefab PoV caches and then restores the original four fields.
+                    // A second call on the same row reveals whether the first call actually ran.
+                    var row = new SpawnSystem.SpawnData { m_maxSpawned = 3, m_spawnInterval = 60 };
+                    try
+                    {
+                        gate.GetMethod("InitializePresent", All).Invoke(null, new object[] { fixture, pov });
+                        // In headless Mono even comparing two Unity nulls needs a native runtime.
+                        // Substitute that comparison only; leave the real cache and density logic intact.
+                        fixture.Patch(apply.Method, transpiler: new HarmonyMethod(typeof(SpawnIntervalProbe), nameof(IsolateImportScene)));
+                        domain.SetValue(null, gateOption);
+                        gateOption.BoxedValue = on;
+                        apply(row);
+                        gateOption.BoxedValue = off;
+                        row.m_maxSpawned = 7;
+                        apply(row);
+                        Check(row.m_maxSpawned == 7, "DNS On did not seed the installed PoV cache");
+                        row.m_maxSpawned = 11;
+                        apply(row);
+                        Check(row.m_maxSpawned == 7, "DNS Off lets installed PoV restore its own baseline");
+                        gateOption.BoxedValue = on;
+                        row.m_maxSpawned = 13;
+                        apply(row);
+                        Check(row.m_maxSpawned == 13, "DNS On skips reapplying an existing PoV baseline");
+                        gate.GetMethod("Shutdown", All).Invoke(null, new object[] { fixture });
+                        apply(row);
+                        Check(row.m_maxSpawned == 7, "unpatch restores installed PoV even with DNS On");
+                        System.Console.WriteLine("PASS: installed PoV density gate " + pov.ManifestModule.ModuleVersionId);
+                    }
+                    finally
+                    {
+                        gate.GetMethod("Shutdown", All).Invoke(null, new object[] { fixture });
+                        domain.SetValue(null, priorDomain);
+                    }
                 }
                 string Import(params SpawnSystem.SpawnData[] group) => (string)manager.GetMethod("RenderImportGroup", All)
                     .Invoke(null, new object[] { "ImportFixture", group });
@@ -355,7 +403,16 @@ namespace PassiveTree
     internal static class SpawnDensity
     {
         private static int unrelatedState;
+        private static readonly Dictionary<Heightmap.Biome, int> levels = new();
+        private static readonly int[] shared = new int[1];
         public static void DensityPlusUnrelatedState(SpawnSystem.SpawnData row) { Apply(row); unrelatedState++; }
+        public static void WithBiomeCurve(SpawnSystem.SpawnData row)
+        {
+            Apply(row);
+            if (levels.TryGetValue(row.m_biome, out int level)) row.m_spawnInterval *= UnityEngine.Mathf.Clamp01(level / 100f);
+        }
+        public static void WithBiomeTableWrite(SpawnSystem.SpawnData row) { Apply(row); levels[row.m_biome] = 1; }
+        public static void WithExternalOut(SpawnSystem.SpawnData row) { Apply(row); levels.TryGetValue(row.m_biome, out shared[0]); }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public static void Apply(SpawnSystem.SpawnData row)
         {
