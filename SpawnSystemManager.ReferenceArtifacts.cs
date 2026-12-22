@@ -42,7 +42,7 @@ internal static partial class SpawnSystemManager
 
     private static void EnsureReferenceArtifactsUpToDate()
     {
-        if (!DropNSpawnPlugin.IsSourceOfTruth ||
+        if (!DropNSpawnPlugin.CanAutoRefreshReferences ||
             ZNetScene.instance == null ||
             ObjectDB.instance == null)
         {

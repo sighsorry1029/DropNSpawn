@@ -34,6 +34,8 @@ EWD is optional. When both mods are installed, use DNS YAML for normal world spa
 
 **Turning a DNS domain off does not turn the matching EWD feature back on.** You do not need to disable DNS domains merely because EWD is installed.
 
+**Persistent events are separate.** When EWD has applied its own persistent event data, DNS suspends [persistent event overrides](override-logic-guide.md#persistent-events) and automatic starts. To use DNS, leave EWD's `Persistent event data` on `Automatic` with no active custom data, or set it to `Off`. DNS resumes when EWD restores its original table. DNS does not edit EWD's files or settings. Avoid switching while EWD-only events are active: the game saves events by table index.
+
 EWD continues to manage world generation, custom biomes and separate AltBiome spawn lists. Supported AltBiome spawn payloads such as `data`, `fields`, `objects` and `faction` remain available; EWD per-spawn `drops` are not retained by this integration. DNS biome spawn multipliers do not change these separate AltBiome lists.
 
 Compatible EWD builds also provide DNS spawn `data`/`fields`/`objects`, event `startCommands`/`endCommands` and custom biome names. Without EWD, nonempty extension settings reject the affected configuration update and keep the last accepted configuration; they are not silently ignored. Empty extension fields are allowed. Basic DNS features and native faction overrides work without EWD.

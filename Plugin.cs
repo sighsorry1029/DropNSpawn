@@ -34,12 +34,13 @@ public class DropNSpawnPlugin : BaseUnityPlugin
         SpawnSystem = 1 << 3,
         Event = 1 << 4,
         Dungeon = 1 << 5,
-        All = Object | Character | Spawner | SpawnSystem | Event | Dungeon
+        PersistentEvent = 1 << 6,
+        All = Object | Character | Spawner | SpawnSystem | Event | Dungeon | PersistentEvent
     }
 
     internal const string ModName = "DropNSpawn";
     internal const string YamlFilePrefix = "DNS";
-    internal const string ModVersion = "1.5.2";
+    internal const string ModVersion = "1.5.3";
     internal const string Author = "sighsorry";
     private const string ModGUID = $"{Author}.{ModName}";
     private static string ConfigFileName = $"{ModGUID}.cfg";
@@ -73,6 +74,7 @@ public class DropNSpawnPlugin : BaseUnityPlugin
     {
         _runtimeWorkCoordinator?.ProcessUpdateFrame();
         DungeonSpawnManager.Tick();
+        PersistentEventOverrides.Tick();
     }
 
     private void OnDestroy()
@@ -101,6 +103,7 @@ public class DropNSpawnPlugin : BaseUnityPlugin
 
             EventManager.Dispose();
             DungeonSpawnManager.Dispose();
+            PersistentEventOverrides.Dispose();
             NetworkPayloadSyncSupport.Shutdown();
         }
     }
@@ -145,6 +148,9 @@ public class DropNSpawnPlugin : BaseUnityPlugin
     }
 
     internal static bool IsSourceOfTruth => ConfigSync.IsSourceOfTruth;
+
+    // ServerSync also reports local authority on a joining client until the first sync.
+    internal static bool CanAutoRefreshReferences => IsRuntimeServer() && IsSourceOfTruth;
 
     internal static bool IsRuntimeServer()
     {

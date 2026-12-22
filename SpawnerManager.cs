@@ -554,13 +554,9 @@ internal static partial class SpawnerManager
             ResetRuntimeState(preserveLiveRegistries: true);
             CleanupRegisteredSpawnAreas();
             CleanupRegisteredCreatureSpawners();
-            if (DropNSpawnPlugin.IsSourceOfTruth && !_referenceArtifactsAutoRefreshConsumed)
+            if (!_referenceArtifactsAutoRefreshConsumed && DropNSpawnPlugin.CanAutoRefreshReferences)
             {
                 EnsureReferenceArtifactsUpToDate(availablePrefabs);
-                _referenceArtifactsAutoRefreshConsumed = true;
-            }
-            else if (!DropNSpawnPlugin.IsSourceOfTruth)
-            {
                 _referenceArtifactsAutoRefreshConsumed = true;
             }
 

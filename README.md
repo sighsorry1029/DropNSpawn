@@ -26,6 +26,7 @@ Install **BepInExPack Valheim 5.4.2360** and the same DropNSpawn version on the 
 | Fixed spawners and their lifetime spawn limits | [DNS_spawner.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/spawner-domain-guide.md) |
 | Normal world spawns and biome multipliers | [DNS_spawnsystem.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/spawnsystem-guide.md) · [DNS_spawnsystem.globaltweaks.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/spawnsystem-guide.md#world-spawn-tweaks-by-biome) |
 | Raids or extra spawns in occupied dungeons | [DNS_events.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/override-logic-guide.md#events) · [DNS_dungeon.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/dungeon-spawns.md) |
+| Persistent events such as the Jotun invasion | [DNS_persistentevents.yml](https://github.com/sighsorry1029/DropNSpawn/blob/main/docs/override-logic-guide.md#persistent-events) |
 
 A matching custom drop list **replaces** the original loot; it does not just add items. For world spawns, keep every rule you want for each prefab you list. By default, DNS imports original rules only for prefabs missing from all your active world spawn files.
 

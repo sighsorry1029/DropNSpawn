@@ -446,6 +446,87 @@ internal static partial class Program
             ListOf(mod.Type(fixture.Type), JsonSerializer.Deserialize(fixture.Json, mod.Type(fixture.Type), JsonOptions)!))!;
     }
 
+    private static void CheckPersistentOverrides(ModContract mod)
+    {
+        var native = mod.LoadGameAssembly("assembly_valheim").GetType("PersistentEventSystem+PersistentEvent", true)!;
+        var active = mod.LoadGameAssembly("assembly_valheim").GetType("PersistentEventSystem+ActivePersistentEvent", true)!;
+        var rule = mod.Type("PersistentEventRule");
+        var runtime = mod.Type("PersistentEventOverrides");
+        object other = Activator.CreateInstance(native)!, source = Activator.CreateInstance(native)!;
+        object? Field(object obj, string field) => obj.GetType().GetField(field, All)!.GetValue(obj);
+        void Set(object obj, string field, object value) => native.GetField(field, All)!.SetValue(obj, value);
+        Set(other, "internalName", "another_event");
+        Set(other, "biomes", Enum.ToObject(native.GetField("biomes")!.FieldType, 0));
+        Set(source, "internalName", "jotun_invasion");
+        Set(source, "minHeight", 35f);
+        Set(source, "locationToSpawn", "untouched");
+        Set(source, "environmentOverride", "JotunInvasion");
+        Set(source, "graphicalEffects", Enum.ToObject(native.GetField("graphicalEffects")!.FieldType, -1));
+        var originals = ListOf(native, other, source);
+        IList Parse(string yaml) => (IList)Invoke(rule, null, "Parse", yaml)!;
+        IList Prepare(IList rules) => (IList)Invoke(rule, null, "Prepare", originals, rules, 30f, null)!;
+        Check(ReferenceEquals(Prepare(Parse((string)rule.GetField("Template", All)!.GetRawConstantValue()!)), originals) &&
+              ReferenceEquals(Prepare(Parse("[]")), originals), "empty persistent template and [] preserve original table");
+        var entries = Parse("""
+            - event: JOTUN_INVASION
+              enabled: true
+              radius: 120~250
+              maxConcurrent: 2
+              duration: 240
+              standalone: [60, 100]
+              conditions:
+                biomes: [Meadows, BlackForest]
+                altitude: 10~200
+                requiredGlobalKeys: [ready]
+                forbiddenGlobalKeys: [stop]
+              forceEnvironment: ''
+              perBiomeEnvironments: false
+              graphicalEffects: None
+            """);
+        var table = Prepare(entries);
+        object changed = table[1]!;
+        Check(table.Count == 2 && ReferenceEquals(other, table[0]) && !ReferenceEquals(changed, source) &&
+              ReferenceEquals(Field(source, "objectsToSpawn"), Field(changed, "objectsToSpawn")) &&
+              (string)Field(changed, "locationToSpawn")! == "untouched" && (string)Field(changed, "internalName")! == "jotun_invasion",
+              "persistent event indices, objects and location preserved");
+        Check((float)Field(source, "minRadius")! == 100 && (float)Field(changed, "minRadius")! == 120 &&
+              (float)Field(changed, "maxRadius")! == 250 && (int)Field(changed, "maxConcurrent")! == 2 &&
+              (float)Field(changed, "minHeight")! == 40 && (float)Field(changed, "maxHeight")! == 230,
+              "partial overrides convert altitude relative to sea level without mutating source");
+        string visuals = (string)Invoke(rule, null, "Visuals", entries)!;
+        object remote = Prepare(Parse(visuals))[1]!;
+        Check((string)Field(remote, "environmentOverride")! == "" && !(bool)Field(remote, "perBiomeEnvironments")! &&
+              Convert.ToInt32(Field(remote, "graphicalEffects")) == 0 && (float)Field(remote, "minRadius")! == 100 &&
+              !visuals.Contains("ready") && !visuals.Contains("standalone"), "round trip visual-only ServerSync payload");
+        string reference = (string)Invoke(rule, null, "Reference", originals, 30f)!;
+        var roundTrip = Prepare(Parse(reference));
+        Check(Convert.ToInt32(Field(roundTrip[0]!, "biomes")) == 0, "reference does not expand None to all biomes");
+        Check(Convert.ToInt32(Field(roundTrip[1]!, "graphicalEffects")) == -1 && (float)Field(roundTrip[1]!, "minHeight")! == 35f &&
+              !reference.Contains("objects:"), "reference preserves special All flag and altitude");
+        object started = Activator.CreateInstance(active)!;
+        Invoke(runtime, null, "StampDuration", started, changed, 452d, (Func<float, float, float>)((min, max) => (min + max) / 2));
+        Check((double)Field(started, "startTime")! == 452 && (double)Field(started, "duration")! == 240, "new event timed in world seconds");
+        var keys = new HashSet<string>();
+        bool Roll(double now) => (bool)Call(entries[0]!, "CanRoll", now, (Func<string, bool>)keys.Contains)!;
+        Check(!Roll(100) && !Roll(160), "no immediate roll or roll without required keys");
+        keys.Add("ready");
+        Check(!Roll(219) && Roll(220) && Roll(999) && !Roll(999), "independent interval with no catch-up");
+        keys.Add("stop");
+        Check(!Roll(1059), "forbidden key prevents automatic start");
+        foreach (string invalid in new[] { "objects: []", "radius: 4~2", "duration: -1", "standalone: [1, 101]",
+            "standalone: [1]", "standalone: [0.01, 50]", "conditions: {maxSlope: 95}", "graphicalEffects: Nope", "radius: NaN",
+            "enabled: false\n- event: Jotun_Invasion", "enabled: false\n- event: unknown" })
+        {
+            try { Prepare(Parse("- event: jotun_invasion\n  " + invalid)); }
+            catch (TargetInvocationException ex) when (ex.InnerException is FormatException || ex.InnerException?.GetType().Name == "YamlException")
+            {
+                Check((float)Field(source, "minRadius")! == 100, "invalid persistent batch leaves original untouched");
+                continue;
+            }
+            throw new InvalidOperationException("accepted invalid persistent event: " + invalid);
+        }
+    }
+
     private static void CheckPersistentEventContracts(ModContract mod)
     {
         Type spawnType = mod.LoadGameAssembly("assembly_valheim").GetType("SpawnSystem+SpawnData", true)!;

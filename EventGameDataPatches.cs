@@ -25,9 +25,11 @@ internal static class RandEventSystemStartPatch
 internal static class ZoneSystemStartEventPatch
 {
     [HarmonyPriority(Priority.Last)]
+    [HarmonyAfter("expand_world_data")]
     private static void Postfix()
     {
         EventManager.NotifyGameDataReady("ZoneSystem.Start");
+        PersistentEventOverrides.StartWorld();
     }
 }
 

@@ -62,8 +62,8 @@ internal sealed class PluginRuntimeWorkCoordinator
 
     internal void QueueGameDataRefresh(DropNSpawnPlugin.ReloadDomain domains, string source)
     {
-        // Dungeon rules are server-owned scheduler data, not prefab reconciliation work.
-        domains &= ~DropNSpawnPlugin.ReloadDomain.Dungeon;
+        // Neither scheduler participates in prefab reconciliation.
+        domains &= ~(DropNSpawnPlugin.ReloadDomain.Dungeon | DropNSpawnPlugin.ReloadDomain.PersistentEvent);
         if (domains == DropNSpawnPlugin.ReloadDomain.None)
         {
             return;

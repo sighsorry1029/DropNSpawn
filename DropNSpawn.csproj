@@ -505,6 +505,8 @@
         <Compile Include="ExpandWorldDataCompatibility.cs"/>
         <Compile Include="EventConfiguration.cs"/>
         <Compile Include="EventManager.cs"/>
+        <Compile Include="PersistentEventRule.cs"/>
+        <Compile Include="PersistentEventOverrides.cs"/>
         <Compile Include="ExampleContentWriter.cs"/>
         <Compile Include="ExampleContentWriter.Spawner.cs"/>
         <Compile Include="ExampleContentWriter.SpawnSystem.cs"/>

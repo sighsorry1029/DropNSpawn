@@ -42,6 +42,7 @@ internal static class ZNetShutdownPatch
     {
         CharacterDropManager.ResetWorldRuntimeState();
         DungeonSpawnManager.ResetWorld();
+        PersistentEventOverrides.ResetWorld();
     }
 }
 

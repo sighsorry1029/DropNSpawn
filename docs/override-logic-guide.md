@@ -7,7 +7,7 @@ writing YAML.
 
 ## Files and references
 
-Configuration files are in `BepInEx/config/DropNSpawn/`. Use `DNS_<domain>.yml` or `.yaml`, with `character`, `object`, `spawner`, `spawnsystem` or `events` as the domain. Supplemental names such as `DNS_character_wolves.yml` are also loaded. Edit the server's files in multiplayer; accepted YAML changes reload live.
+Configuration files are in `BepInEx/config/DropNSpawn/`. Use `DNS_<domain>.yml` or `.yaml`, with `character`, `object`, `spawner`, `spawnsystem`, `events` or `persistentevents` as the domain. Supplemental names such as `DNS_character_wolves.yml` are also loaded. Edit the server's files in multiplayer; accepted YAML changes reload live.
 
 Generated `.reference.yml` files show available names and source values. `.full.yml` files are exhaustive scaffolds, not active overrides. Generated `.sample.yml` files in `examples/` are inactive until copied or renamed to a loaded override filename. Object and Spawner also have `.locations.reference.yml` files for location lookup.
 
@@ -348,6 +348,30 @@ retains its existing role of disabling events. `Enable Event Overrides` disables
 Event YAML, not the separately configured global event policies.
 
 When Custom Raids manages raids, use the [event compatibility settings](compatibility.md#custom-raids). Turning Event Overrides off alone does not hand every event setting over to another mod.
+
+## Persistent events
+
+Use `DNS_persistentevents.yml` on the host or dedicated server for world events such as the Jotun invasion. These are separate from raids, the Event Overrides switch and raid scheduling. The default file contains comments only. The server generates `DNS_persistentevents.reference.yml` from the original definitions when DNS controls this feature.
+
+```yaml
+- event: jotun_invasion
+  maxConcurrent: 1
+  radius: 140~240
+  standalone: [1800, 25]
+  conditions:
+    biomes: [Meadows, BlackForest]
+    requiredGlobalKeys: [defeated_gdking]
+```
+
+This adds a 25% attempt every 1,800 seconds after The Elder is defeated. The first attempt waits a full interval. Placement can still fail. Normal triggers remain available and share the same cap.
+
+- Use each existing event name once across all files. Only specified fields change. Remove the row to restore its original definition. Invalid updates keep the last accepted set. DNS does not add events or replace locations or `objects`.
+- `enabled: false` blocks new starts, including normal triggers, without ending active events. `maxConcurrent: -1` removes the cap. `standalone: [0, 100]` disables automatic attempts; otherwise use at least one second. Required and forbidden global keys apply only to automatic attempts.
+- `radius`, `distanceFromCenter`, `altitude` (relative to water) and `minDistanceFromSimilar` use meters. The last three, `maxSlope` (0–90) and `biomes` belong under `conditions`. Use `biomes: []` for all known biomes.
+- `duration: 1800~3600` sets a time limit in world seconds for new starts. `0` means no time limit. The game checks expiration periodically. Ending an event does **not** remove its structures or objects. Avoid frequent starts with short time limits.
+- For a fixed environment use `forceEnvironment: Clear` with `perBiomeEnvironments: false`. Otherwise the game can append the biome name. `graphicalEffects` accepts `All`, `None` or `Snow`. Existing effects may persist until a new event starts. Clients receive visual overrides from the server.
+
+For creature spawns use `spawnSystem.requiredPersistentEvent` in `DNS_spawnsystem.yml`. If Expand World Data manages persistent events, [EWD takes precedence](compatibility.md#expand-world-data).
 
 ## Writing Tips
 

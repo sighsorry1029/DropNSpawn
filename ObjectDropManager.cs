@@ -847,21 +847,15 @@ internal static partial class ObjectDropManager
         EnsureLiveObjectRegistrySessionLocked();
         ClearQueuedReconcileState();
 
-        if (DropNSpawnPlugin.IsSourceOfTruth)
+        if (!_referenceArtifactsAutoRefreshConsumed && DropNSpawnPlugin.CanAutoRefreshReferences)
         {
-            if (!_referenceArtifactsAutoRefreshConsumed)
-            {
-                EnsureReferenceArtifactsUpToDate(captured);
-                _referenceArtifactsAutoRefreshConsumed = true;
-            }
-            if (EnsurePrimaryOverrideConfigurationFileExists())
-            {
-                LoadConfiguration();
-            }
-        }
-        else
-        {
+            EnsureReferenceArtifactsUpToDate(captured);
             _referenceArtifactsAutoRefreshConsumed = true;
+        }
+
+        if (DropNSpawnPlugin.IsSourceOfTruth && EnsurePrimaryOverrideConfigurationFileExists())
+        {
+            LoadConfiguration();
         }
 
         ApplyIfReady(queueLiveReconcile: true);

@@ -158,6 +158,67 @@ namespace DropNSpawn.Tests
             }
             else CheckStandalone(mod);
             checks += SpawnIntervalProbe.Run(mod);
+            ReferenceSessionFixture.Run(mod);
+        }
+
+        // Exercise successive snapshot completions in one process, including the window
+        // before the first server packet. Count entry to the expensive export, not file writes.
+        private static class ReferenceSessionFixture
+        {
+            private static bool sourceOfTruth;
+            private static int exports, applies;
+            private static bool Authority(ref bool __result) { __result = sourceOfTruth; return false; }
+            private static bool Export() { exports++; return false; }
+            private static bool Apply() { applies++; return false; }
+            private static bool Skip() => false;
+
+            internal static void Run(Assembly mod)
+            {
+                var fixture = new Harmony("DropNSpawn.isolated.reference.session");
+                Type plugin = mod.GetType("DropNSpawn.DropNSpawnPlugin", true);
+                Type manager = mod.GetType("DropNSpawn.ObjectDropManager", true);
+                FieldInfo net = AccessTools.Field(typeof(ZNet), "m_instance"), server = AccessTools.Field(typeof(ZNet), "m_isServer");
+                FieldInfo[] fields = { net, server, manager.GetField("_referenceArtifactsAutoRefreshConsumed", All),
+                    manager.GetField("_lastProcessedGameDataSignature", All), manager.GetField("_lastProcessedSnapshotSignature", All) };
+                object[] saved = fields.Select(f => f.GetValue(null)).ToArray();
+                void Complete(int scene) => manager.GetMethod("CompleteGameDataReadyLocked", All)
+                    .Invoke(null, new object[] { "fixture", scene, scene, null });
+                try
+                {
+                    fixture.Patch(plugin.GetMethod("IsRuntimeServer", All), transpiler: new HarmonyMethod(typeof(CompatibilityProbe), nameof(IsolateTimerIdentity)));
+                    fixture.Patch(plugin.GetMethod("get_IsSourceOfTruth", All), prefix: new HarmonyMethod(typeof(ReferenceSessionFixture), nameof(Authority)));
+                    fixture.Patch(manager.GetMethod("EnsureReferenceArtifactsUpToDate", All), prefix: new HarmonyMethod(typeof(ReferenceSessionFixture), nameof(Export)));
+                    foreach (string method in new[] { "EnsureLiveObjectRegistrySessionLocked", "ClearQueuedReconcileState", "EnsurePrimaryOverrideConfigurationFileExists" })
+                        fixture.Patch(manager.GetMethod(method, All), prefix: new HarmonyMethod(typeof(ReferenceSessionFixture), nameof(Skip)));
+                    fixture.Patch(manager.GetMethod("ApplyIfReady", All), prefix: new HarmonyMethod(typeof(ReferenceSessionFixture), nameof(Apply)));
+                    exports = applies = 0;
+                    sourceOfTruth = true;
+                    net.SetValue(null, FormatterServices.GetUninitializedObject(typeof(ZNet)));
+                    server.SetValue(null, false);
+                    Complete(1);
+                    Check(exports == 0 && applies == 1, "joining client reaches apply without automatic location export before first sync");
+                    sourceOfTruth = false;
+                    Complete(1);
+                    net.SetValue(null, null);
+                    sourceOfTruth = true;
+                    Complete(0);
+                    Check(exports == 0 && applies == 3, "synced client and unknown role skip automatic location export");
+                    net.SetValue(null, FormatterServices.GetUninitializedObject(typeof(ZNet)));
+                    server.SetValue(null, true);
+                    sourceOfTruth = false;
+                    Complete(2);
+                    Check(exports == 0, "server role alone does not authorize automatic export before local authority returns");
+                    sourceOfTruth = true;
+                    Complete(3);
+                    Complete(4);
+                    Check(exports == 1 && applies == 6, "remote sessions preserve the first host export and later snapshots reuse it");
+                }
+                finally
+                {
+                    fixture.UnpatchSelf();
+                    for (int i = 0; i < fields.Length; i++) fields[i].SetValue(null, saved[i]);
+                }
+            }
         }
 
         private static bool dungeonNetEnabled, dungeonSceneEnabled;
@@ -1645,8 +1706,16 @@ namespace DropNSpawn.Tests
             string configPath = Path.Combine(Path.GetTempPath(), "dns-ewd-mono-" + Guid.NewGuid().ToString("N") + ".cfg");
             var config = new ConfigFile(configPath, false) { SaveOnConfigSet = false };
             string[] switches = { "configDataSpawns", "configDataEvents", "configDataDrops", "configMultipleEvents", "configCheckPerPlayer" };
+            // Older EWD builds use bool; current data switches use On/Automatic/Off.
+            object Mode(Type type, bool enabled) => type == typeof(bool) ? (object)enabled : Enum.Parse(type, enabled ? "On" : "Off");
+            var bind = typeof(ConfigFile).GetMethods().Single(m => m.Name == "Bind" && m.IsGenericMethodDefinition &&
+                m.GetParameters().Length == 4 && m.GetParameters()[0].ParameterType == typeof(string) && m.GetParameters()[3].ParameterType == typeof(string));
             foreach (string name in switches)
-                configType.GetField(name).SetValue(null, config.Bind("test", name, true, ""));
+            {
+                FieldInfo field = configType.GetField(name);
+                Type type = field.FieldType.GetGenericArguments()[0];
+                field.SetValue(null, bind.MakeGenericMethod(type).Invoke(config, new object[] { "test", name, Mode(type, true), "" }));
+            }
             var upstream = new Harmony("DropNSpawn.isolated.ewd");
             var compatibility = new Harmony("DropNSpawn.isolated.ewd.compatibility");
             var isolation = new Harmony("DropNSpawn.isolated.ewd.scene-fixture");
@@ -1686,8 +1755,8 @@ namespace DropNSpawn.Tests
                 // Reproduce EWD.Awake-before-DNS order, including already JITted gates.
                 // No RandEventSystem scene exists here; avoid its native null check
                 // during the unpatched spawn patcher's active-event enumeration.
-                var eventSwitch = (ConfigEntry<bool>)configType.GetField("configDataEvents").GetValue(null);
-                eventSwitch.Value = false;
+                var eventSwitch = (ConfigEntryBase)configType.GetField("configDataEvents").GetValue(null);
+                eventSwitch.BoxedValue = Mode(eventSwitch.SettingType, false);
                 var multipleSwitch = (ConfigEntry<bool>)configType.GetField("configMultipleEvents").GetValue(null);
                 var perPlayerSwitch = (ConfigEntry<bool>)configType.GetField("configCheckPerPlayer").GetValue(null);
                 multipleSwitch.Value = perPlayerSwitch.Value = false;
@@ -1722,11 +1791,27 @@ namespace DropNSpawn.Tests
                 // Installing the upstream scheduler needs Player/Animator native
                 // initialization. Verify its disabled gates here; removal of an
                 // already-installed scheduler remains an in-game check.
-                eventSwitch.Value = true;
+                eventSwitch.BoxedValue = Mode(eventSwitch.SettingType, true);
                 multipleSwitch.Value = perPlayerSwitch.Value = true;
                 // Supply the EWD Harmony instance directly: full EWD/ServerSync
                 // startup needs Unity and is intentionally outside this probe.
                 compat.GetMethod("InstallPatches", All).Invoke(null, new object[] { compatibility, ewd, upstream });
+                Type persistent = ewd.GetType("ExpandWorldData.PersistentEvents.PersistentEventManager");
+                var owns = (Func<bool>)mod.GetType("DropNSpawn.PersistentEventOverrides", true)
+                    .GetMethod("BindEwdOwnership", All).Invoke(null, null);
+                if (persistent == null) Check(owns == null, "older EWD has no persistent event owner");
+                else
+                {
+                    PropertyInfo hasData = persistent.GetProperty("HasData");
+                    Check(!owns(), "inactive EWD allows DNS persistent events");
+                    try
+                    {
+                        hasData.SetValue(null, true);
+                        Check(owns(), "active EWD retains persistent event ownership");
+                    }
+                    finally { hasData.SetValue(null, false); }
+                    Check(!owns(), "persistent events return to DNS without rebinding");
+                }
                 if (accelerator != null)
                 {
                     Check(passthrough.SetEquals(savedPassthrough), "successful handoff restores user passthrough entries");
@@ -1820,7 +1905,10 @@ namespace DropNSpawn.Tests
                 Check(customData != null && customData.GetType().GetField("Hashes").GetValue(customData) == null &&
                     customData.GetType().GetField("Strings").GetValue(customData) != null, "EWD faction data survives while drop hashes stay absent");
                 foreach (string name in switches)
-                    Check(((ConfigEntry<bool>)configType.GetField(name).GetValue(null)).Value, "EWD user setting preserved: " + name);
+                {
+                    var entry = (ConfigEntryBase)configType.GetField(name).GetValue(null);
+                    Check(entry.BoxedValue.Equals(Mode(entry.SettingType, true)), "EWD user setting preserved: " + name);
+                }
                 Check(!File.Exists(configPath), "EWD compatibility did not create/save config");
             }
             finally

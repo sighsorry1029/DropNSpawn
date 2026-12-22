@@ -1,3 +1,10 @@
+## 1.5.3 — Persistent world events
+
+- Customize existing world events such as the Jotun invasion in `DNS_persistentevents.yml` on the host or dedicated server. Start with `DNS_persistentevents.reference.yml` and copy only the fields you want to change. The default file changes nothing. Raid settings, locations and event objects stay separate.
+- Set placement, radius, concurrent limits, duration and visual effects, or add automatic attempts gated by global keys. For example, `standalone: [1800, 25]` gives a 25% chance every 30 minutes. Use `enabled: false` to block new starts without ending active events. Invalid live edits keep the last accepted rules.
+- When Expand World Data applies its own persistent event definitions, DropNSpawn pauses these overrides and automatic attempts. They resume when EWD restores the original definitions. Neither mod's settings need to be rewritten.
+- Remote clients skip automatic reference exports while joining a server. Updated the bundled ServerSync to avoid retaining temporary work queues after connections. Update the server and clients together.
+
 ## 1.5.2 — Path of Valheiman spawn density
 
 - Updated compatibility with Path of Valheiman's biome-based pack sizes. With `Enable SpawnSystem Overrides` on, DropNSpawn controls natural spawn density. With it off, Path of Valheiman applies its usual adjustments.

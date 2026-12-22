@@ -369,7 +369,7 @@ internal static partial class CharacterDropManager
 
     private static void CompleteGameDataReadyLocked(string source, int gameDataSignature, int snapshotSignature)
     {
-        if (DropNSpawnPlugin.IsSourceOfTruth && !_referenceArtifactsAutoRefreshConsumed)
+        if (!_referenceArtifactsAutoRefreshConsumed && DropNSpawnPlugin.CanAutoRefreshReferences)
         {
             EnsureReferenceArtifactsUpToDate();
             _referenceArtifactsAutoRefreshConsumed = true;

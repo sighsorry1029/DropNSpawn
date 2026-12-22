@@ -360,7 +360,7 @@ internal static class EventManager
 
     private static void EnsureReferenceConfigurationFileUpToDateLocked()
     {
-        if (!TryGetReferenceEvents(out List<RandomEvent> events))
+        if (!DropNSpawnPlugin.CanAutoRefreshReferences || !TryGetReferenceEvents(out List<RandomEvent> events))
         {
             return;
         }

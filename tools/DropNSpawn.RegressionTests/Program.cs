@@ -86,6 +86,7 @@ internal static partial class Program
             CheckDungeonSpawnContracts(current);
             CheckSpawnSystemTimers(current);
             CheckSpawnIntervalPolicies(current);
+            CheckPersistentOverrides(current);
             CheckSpawnPrefabImports(current);
             CheckProvenanceCache(current);
             Console.WriteLine($"PASS: {_checks} managed contract checks. Unity gameplay and network execution are not covered.");

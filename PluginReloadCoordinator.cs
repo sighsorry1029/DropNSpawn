@@ -173,6 +173,11 @@ internal sealed class PluginReloadCoordinator
         {
             domains |= DropNSpawnPlugin.ReloadDomain.Dungeon;
         }
+        if (PersistentEventOverrides.Matches(e.FullPath) ||
+            (e is RenamedEventArgs old && PersistentEventOverrides.Matches(old.OldFullPath)))
+        {
+            domains |= DropNSpawnPlugin.ReloadDomain.PersistentEvent;
+        }
 
         if (domains != DropNSpawnPlugin.ReloadDomain.None)
         {
@@ -397,6 +402,7 @@ internal sealed class PluginReloadCoordinator
     private static void ReloadDomains(DropNSpawnPlugin.ReloadDomain domains)
     {
         if ((domains & DropNSpawnPlugin.ReloadDomain.Dungeon) != 0) DungeonSpawnManager.Reload();
+        if ((domains & DropNSpawnPlugin.ReloadDomain.PersistentEvent) != 0) PersistentEventOverrides.Reload();
         foreach (DomainDescriptor domain in DomainRegistry.RuntimeDomains)
         {
             if ((domains & domain.ReloadDomain) != 0)

@@ -22,6 +22,7 @@ internal sealed class PluginBootstrapCoordinator
     {
         ExpandWorldDataCompatibility.DetectDependency();
         PluginManifestCoordinator.Initialize(DropNSpawnPlugin.ConfigSync);
+        PersistentEventOverrides.Initialize(DropNSpawnPlugin.ConfigSync);
 
         bool saveOnSet = _host.Config.SaveOnConfigSet;
         _host.Config.SaveOnConfigSet = false;
