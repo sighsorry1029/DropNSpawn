@@ -177,8 +177,8 @@ internal static partial class SpawnerManager
         public Vector3 Position { get; set; }
         public bool HasRecordedLocationProvenanceEpoch { get; set; }
         public int RecordedLocationProvenanceEpoch { get; set; }
-        public string ConditionLocationName { get; set; } = "";
-        public Heightmap.Biome Biome { get; set; }
-        public bool InDungeon { get; set; }
+        public string? ConditionLocationName { get; set; }
+        public Heightmap.Biome? Biome { get; set; }
+        public bool? InDungeon { get; set; }
     }
 }

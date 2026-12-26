@@ -76,7 +76,7 @@ faction accepts vanilla Character.Faction names and ExpandWorldFactions custom f
   enabled: true
   conditions:
     biomes: [BlackForest]
-    requiredGlobalKeys: [defeated_gdking]
+    inDungeon: true
   characterDrop:
     drops:
     - item: BoneFragments

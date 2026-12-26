@@ -39,10 +39,11 @@ Selector notes:
 
 Important:
 
-- do not use `conditions.locations` in the `spawner` domain
-- use top-level `locations` for selector scoping
-- `creatureSpawner` does not support top-level `conditions.insidePlayerBase`
-- use `creatureSpawner.allowInsidePlayerBase` for runtime player-base gating instead
+- Use top-level `locations` for both spawner types.
+- Both support `conditions.biomes`, `conditions.inDungeon` and `conditions.requiredEnvironments`.
+- SpawnArea also supports `conditions.timeOfDay`. Neither spawner accepts global key filters under `conditions`. DNS ignores old empty lists (`[]`) but warns and skips the entry for any other value.
+- For CreatureSpawner, set `timeOfDay`, `requiredGlobalKey`, `blockingGlobalKey` and `allowInsidePlayerBase` inside `creatureSpawner`.
+- Spawn levels still belong in `spawnArea.creatures[].level` or `creatureSpawner.level`, not in `conditions`.
 
 ## SpawnArea
 

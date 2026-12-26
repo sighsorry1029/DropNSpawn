@@ -1,3 +1,12 @@
+## 1.5.4
+
+- **Update the server and all clients together.** The network format has changed.
+- **Review existing YAML before updating.** Under Character, Object and Spawner `conditions`, the filters `level`, `altitude`, `distanceFromCenter`, `inForest`, `insidePlayerBase`, `requiredGlobalKeys` and `forbiddenGlobalKeys` are no longer supported. A warning identifies each affected entry, which is skipped. Empty global key lists (`[]`) are ignored. Review the intended restrictions before removing filters.
+- Native CreatureSpawner fields, SpawnSystem rules and event rules are not affected by this removal.
+- Weather and time restrictions are rechecked without repeating checks for conditions that cannot change.
+- Improved nearest active event selection on servers using multiple events with Expand World Data 1.86 and 1.87, and prevented duplicate event save hooks.
+- Updated YamlDotNet to 18.1.2.
+
 ## 1.5.3 — Persistent world events
 
 - Customize existing world events such as the Jotun invasion in `DNS_persistentevents.yml` on the host or dedicated server. Start with `DNS_persistentevents.reference.yml` and copy only the fields you want to change. The default file changes nothing. Raid settings, locations and event objects stay separate.

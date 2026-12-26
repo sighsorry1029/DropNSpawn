@@ -326,8 +326,8 @@ internal static partial class SpawnSystemManager
 
     private static string FormatYamlString(string? value)
     {
-        string normalized = value ?? "";
-        return Serializer.Serialize(normalized).TrimEnd('\r', '\n');
+        // YamlDotNet prefixes an empty document with "---", which becomes literal text inline.
+        return string.IsNullOrEmpty(value) ? "''" : Serializer.Serialize(value).TrimEnd('\r', '\n');
     }
 
     private static string FormatYamlBool(bool value) => value ? "true" : "false";

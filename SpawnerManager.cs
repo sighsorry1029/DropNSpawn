@@ -22,7 +22,6 @@ internal static partial class SpawnerManager
     private const string LocationReferenceAutoUpdateStateKey = "spawner.locations";
     private const string UnresolvedSelectorLocationCacheKey = "<unresolved>";
     private const float RuntimeEvaluationIntervalSeconds = 0.25f;
-    private const float RuntimeEvaluationIntervalInsidePlayerBaseOnlySeconds = 0.5f;
     internal static readonly DomainModuleDefinition<SpawnerConfigurationEntry> Module =
         new(new DomainModuleOptions<SpawnerConfigurationEntry>
         {
@@ -35,7 +34,7 @@ internal static partial class SpawnerManager
             InitializeRuntime = Initialize,
             OnGameDataReady = OnGameDataReady,
             HandleExpandWorldDataReady = HandleExpandWorldDataReady,
-            DtoVersion = 8,
+            DtoVersion = 10,
             TransportProfile = DomainTransportProfile.MediumConfig,
             DisplayName = "spawner",
             CacheDirectoryName = "spawner",
@@ -80,44 +79,13 @@ internal static partial class SpawnerManager
 
     private sealed class MatchingEntryCache
     {
-        private readonly List<SpawnerRuntimeEntry> _entries = new();
-        private readonly List<SpawnerRuntimeEntry> _runtimeEntries = new();
-        private readonly List<string> _runtimeRequiredGlobalKeys = new();
-        private readonly List<string> _runtimeForbiddenGlobalKeys = new();
-
-        public string ConfigPrefabName { get; set; } = "";
-        public string ResolvedLocationKey { get; set; } = "";
-        public bool UsesLocationSelector { get; set; }
+        // Only provenance and the winning selection belong to an individual spawner.
+        public MatchingEntryCache(SharedMatchingEntryTemplate template) => Template = template;
+        public SharedMatchingEntryTemplate Template { get; }
+        public IReadOnlyList<SpawnerRuntimeEntry> Entries => Template.Entries;
         public bool HasRecordedLocationProvenanceEpoch { get; set; }
         public int RecordedLocationProvenanceEpoch { get; set; }
-        public SharedMatchingEntryTemplate? SharedTemplate { get; private set; }
-        public IReadOnlyList<SpawnerRuntimeEntry> Entries => SharedTemplate?.Entries ?? _entries;
-        public IReadOnlyList<SpawnerRuntimeEntry> RuntimeEntries => SharedTemplate?.RuntimeEntries ?? _runtimeEntries;
         public Dictionary<int, SpawnerRuntimeEntry?> WinningEntriesByRuntimeSignature { get; } = new();
-        public IReadOnlyList<string> RuntimeRequiredGlobalKeys => SharedTemplate?.RuntimeRequiredGlobalKeys ?? _runtimeRequiredGlobalKeys;
-        public IReadOnlyList<string> RuntimeForbiddenGlobalKeys => SharedTemplate?.RuntimeForbiddenGlobalKeys ?? _runtimeForbiddenGlobalKeys;
-        public bool UsesTimeOfDay { get; set; }
-        public bool UsesRequiredEnvironments { get; set; }
-        public bool UsesInsidePlayerBase { get; set; }
-        internal List<SpawnerRuntimeEntry> MutableEntries => _entries;
-        internal List<SpawnerRuntimeEntry> MutableRuntimeEntries => _runtimeEntries;
-        internal List<string> MutableRuntimeRequiredGlobalKeys => _runtimeRequiredGlobalKeys;
-        internal List<string> MutableRuntimeForbiddenGlobalKeys => _runtimeForbiddenGlobalKeys;
-
-        public void UseSharedTemplate(SharedMatchingEntryTemplate template)
-        {
-            SharedTemplate = template;
-            ConfigPrefabName = template.ConfigPrefabName;
-            ResolvedLocationKey = template.ResolvedLocationKey;
-            UsesLocationSelector = template.UsesLocationSelector;
-            UsesTimeOfDay = template.UsesTimeOfDay;
-            UsesRequiredEnvironments = template.UsesRequiredEnvironments;
-            UsesInsidePlayerBase = template.UsesInsidePlayerBase;
-            _entries.Clear();
-            _runtimeEntries.Clear();
-            _runtimeRequiredGlobalKeys.Clear();
-            _runtimeForbiddenGlobalKeys.Clear();
-        }
     }
 
     private sealed class SharedMatchingEntryTemplate
@@ -127,11 +95,8 @@ internal static partial class SpawnerManager
         public bool UsesLocationSelector { get; set; }
         public List<SpawnerRuntimeEntry> Entries { get; } = new();
         public List<SpawnerRuntimeEntry> RuntimeEntries { get; } = new();
-        public List<string> RuntimeRequiredGlobalKeys { get; } = new();
-        public List<string> RuntimeForbiddenGlobalKeys { get; } = new();
         public bool UsesTimeOfDay { get; set; }
         public bool UsesRequiredEnvironments { get; set; }
-        public bool UsesInsidePlayerBase { get; set; }
     }
 
     private sealed class RuntimeContextSnapshot
@@ -139,14 +104,11 @@ internal static partial class SpawnerManager
         public int Frame { get; set; }
         public int TimeOfDayPhaseMarker { get; set; }
         public string EnvironmentName { get; set; } = "";
-        public Dictionary<string, bool> GlobalKeyStates { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private sealed class LocalRuntimeState
     {
-        public float LastInsidePlayerBaseSampleTime { get; set; } = float.NegativeInfinity;
         public float NextRuntimeEvaluationTime { get; set; } = float.NegativeInfinity;
-        public bool IsInsidePlayerBase { get; set; }
         public int LastObservedTimeOfDayPhaseMarker { get; set; } = int.MinValue;
         public string LastObservedEnvironmentName { get; set; } = "";
         public bool HasAppliedWinningEntrySelection { get; set; }
@@ -382,7 +344,7 @@ internal static partial class SpawnerManager
                 CommitSyncedConfigurationState,
                 RejectLocalConfigurationPayload,
                 state => state.Configuration.Count,
-                LogPartiallyAcceptedLocalConfiguration,
+                (parsed, accepted, warnings) => ConfigurationLoadSupport.LogEntryWarnings("spawner", parsed, accepted, warnings),
                 LogLocalConfigurationLoaded,
                 OnSourceOfTruthPayloadUnchanged,
                 () => ConfigurationDomainHost.PublishSyncedPayload(
@@ -1143,7 +1105,7 @@ internal static partial class SpawnerManager
 
             try
             {
-                string entryYaml = SerializeYamlNode(mappingNode);
+                string entryYaml = ConfigurationLoadSupport.SerializeConditionedEntry(mappingNode);
                 SpawnerConfigurationEntry entry =
                     Deserializer.Deserialize<SpawnerConfigurationEntry>(entryYaml) ?? new SpawnerConfigurationEntry();
                 entry.SourceLine = checked((int)mappingNode.Start.Line);
@@ -1158,14 +1120,6 @@ internal static partial class SpawnerManager
         }
 
         return result;
-    }
-
-    private static string SerializeYamlNode(YamlNode node)
-    {
-        YamlStream stream = new(new YamlDocument(node));
-        using StringWriter writer = new(CultureInfo.InvariantCulture);
-        stream.Save(writer, assignAnchors: false);
-        return writer.ToString();
     }
 
     private static string DescribeYamlNode(YamlNode node)
@@ -1214,7 +1168,8 @@ internal static partial class SpawnerManager
     {
         entry.Prefab = (entry.Prefab ?? "").Trim();
         entry.Locations = NormalizeOptionalSelectorLocations(entry.Locations);
-        NormalizeSpawnerConditions(entry.Conditions, $"{entry.Prefab}.conditions", allowCreatureSpawnerRuntimeOverlapKeys: true);
+        ConditionDialectSupport.StripUnsupportedSpawnerTargetFields(
+            entry.Conditions, $"{entry.Prefab}.conditions", entry.CreatureSpawner != null, WarnInvalidEntry);
 
         if (entry.SpawnArea != null)
         {
@@ -1249,8 +1204,6 @@ internal static partial class SpawnerManager
             {
                 entry.CreatureSpawner.MaxTotalSpawns = SpawnerGlobalConfig.ClampSpawnAreaMaxTotalSpawns(entry.CreatureSpawner.MaxTotalSpawns.Value);
             }
-
-            NormalizeCreatureSpawnerEntryConditions(entry.Conditions, $"{entry.Prefab}.conditions");
 
             if (entry.CreatureSpawner.Level?.HasValues() == true)
             {
@@ -1397,20 +1350,6 @@ internal static partial class SpawnerManager
         }
 
         return normalized.Count == 0 ? null : normalized;
-    }
-
-    private static void NormalizeSpawnerConditions(ConditionsDefinition? conditions, string context, bool allowCreatureSpawnerRuntimeOverlapKeys)
-    {
-        ConditionDialectSupport.StripUnsupportedSpawnerTargetFields(
-            conditions,
-            context,
-            allowCreatureSpawnerRuntimeOverlapKeys,
-            WarnInvalidEntry);
-    }
-
-    private static void NormalizeCreatureSpawnerEntryConditions(ConditionsDefinition? conditions, string context)
-    {
-        ConditionDialectSupport.StripUnsupportedCreatureSpawnerEntryFields(conditions, context, WarnInvalidEntry);
     }
 
     private static IEnumerable<string> EnumerateOverrideConfigurationPaths()
@@ -2419,19 +2358,6 @@ internal static partial class SpawnerManager
     private static InvalidEntryDiagnostics.SuppressionScope BeginInvalidEntryWarningSuppressionForSyncedClientBuild(string sourceName)
     {
         return InvalidEntryWarnings.BeginSuppressionForSyncedClientBuild(sourceName);
-    }
-
-    private static void LogPartiallyAcceptedLocalConfiguration(int totalEntries, int acceptedEntries, IEnumerable<string> warnings)
-    {
-        int skippedEntries = Math.Max(0, totalEntries - acceptedEntries);
-        DropNSpawnPlugin.DropNSpawnLogger.LogWarning(
-            $"Skipped {skippedEntries.ToString(CultureInfo.InvariantCulture)} invalid spawner entr{(skippedEntries == 1 ? "y" : "ies")} and kept {acceptedEntries.ToString(CultureInfo.InvariantCulture)} valid entr{(acceptedEntries == 1 ? "y" : "ies")}.");
-        foreach (string warning in warnings
-                     .Where(message => !string.IsNullOrWhiteSpace(message))
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            DropNSpawnPlugin.DropNSpawnLogger.LogWarning(warning);
-        }
     }
 
     private static void LogLocalConfigurationLoaded(int acceptedEntryCount, int loadedFileCount)

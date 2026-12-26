@@ -29,6 +29,21 @@ Terms used below:
 - `custom block`: one YAML block for a prefab/component
 - `matching block`: a block whose `conditions` / `cllc` pass right now
 
+## Entry conditions
+
+Character, Object and SpawnArea support `biomes`, `inDungeon`, `timeOfDay`
+and `requiredEnvironments`.
+Character and Object also accept `conditions.locations`; Character adds
+`states` and `factions`. Spawners use top-level `locations`. For CreatureSpawner,
+see the [spawner guide](spawner-domain-guide.md) for its runtime gates.
+
+Character, Object and Spawner no longer accept `level`, `altitude`,
+`distanceFromCenter`, `inForest`, `insidePlayerBase`, `requiredGlobalKeys` or
+`forbiddenGlobalKeys` under `conditions`. DNS ignores empty global key lists
+(`[]`) from older templates. Otherwise, a removed field (even `null`) triggers
+a warning and skips only that entry. Review the intended scope before removing
+a filter. CreatureSpawner's native keys, SpawnSystem and both event types are unchanged.
+
 ## Character
 
 Current rule:

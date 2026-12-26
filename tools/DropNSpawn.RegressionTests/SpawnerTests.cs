@@ -4,6 +4,33 @@ using System.Runtime.CompilerServices;
 
 internal static partial class Program
 {
+    private static void CheckSpawnAreaConditions(ModContract mod)
+    {
+        const string yaml = """
+            - prefab: BonePileSpawner
+              conditions:
+                timeOfDay: [night]
+                requiredEnvironments: [Rain]
+              spawnArea:
+                creatures:
+                  - creature: Skeleton
+                    level: 1~3
+            """;
+        Type manager = mod.Type("SpawnerManager");
+        object parsed = Invoke(manager, null, "ParseConfiguration", yaml, "spawner.yml")!;
+        object entry = ((IList)Property(parsed, "Configuration")!)[0]!;
+        object row = ((IList)Property(Property(entry, "SpawnArea")!, "Creatures")!)[0]!;
+        Check(Property(Property(row, "Level")!, "Max") is 3, "SpawnArea retains creature level ranges");
+        object runtime = Invoke(manager, null, "BuildRuntimeEntry", entry)!;
+        Check(Property(runtime, "RuntimeReconcile") is true, "SpawnArea rechecks dynamic conditions");
+        object conditions = Property(runtime, "Conditions")!;
+        bool Matches(int phase, string weather) =>
+            (bool)Invoke(mod.Type("DropConditionEvaluator"), null, "AreDynamicConditionsSatisfied",
+                conditions, phase, weather)!;
+        Check(Matches(0, "Rain"), "SpawnArea matches on rainy nights");
+        Check(!Matches(1, "Rain") && !Matches(0, "Clear"), "SpawnArea rejects daylight or wrong weather");
+    }
+
     private static void CheckCreatureSpawnerLimitContracts(ModContract mod)
     {
         Type manager = mod.Type("SpawnerManager");

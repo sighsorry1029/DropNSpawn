@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Threading;
 using YamlDotNet.Core;
 
@@ -25,23 +23,6 @@ internal static partial class ObjectDropManager
     private static InvalidEntryDiagnostics.SuppressionScope BeginInvalidEntryWarningSuppressionForSyncedClientBuild(string sourceName)
     {
         return InvalidEntryWarnings.BeginSuppressionForSyncedClientBuild(sourceName);
-    }
-
-    private static void LogPartiallyAcceptedLocalConfiguration(int parsedEntryCount, int acceptedEntryCount, List<string> warnings)
-    {
-        DropNSpawnPlugin.DropNSpawnLogger.LogWarning(
-            $"Loaded {acceptedEntryCount} object override entries from {parsedEntryCount} parsed entries. Invalid entries were skipped.");
-        foreach (string warning in warnings
-                     .Where(message => !string.IsNullOrWhiteSpace(message))
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            DropNSpawnPlugin.DropNSpawnLogger.LogWarning(warning);
-        }
-    }
-
-    private static void LogPartiallyAcceptedLocalConfigurationHook(int parsedEntryCount, int acceptedEntryCount, IEnumerable<string> warnings)
-    {
-        LogPartiallyAcceptedLocalConfiguration(parsedEntryCount, acceptedEntryCount, warnings.ToList());
     }
 
     private static void LogLocalConfigurationLoaded(int acceptedEntryCount, int loadedFileCount)

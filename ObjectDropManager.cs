@@ -34,7 +34,7 @@ internal static partial class ObjectDropManager
             InitializeRuntime = Initialize,
             OnGameDataReady = OnGameDataReady,
             HandleExpandWorldDataReady = HandleExpandWorldDataReady,
-            DtoVersion = 7,
+            DtoVersion = 9,
             TransportProfile = DomainTransportProfile.LargeConfig,
             DisplayName = "object",
             CacheDirectoryName = "object",
@@ -436,7 +436,7 @@ internal static partial class ObjectDropManager
                 CommitSyncedConfigurationState,
                 RejectLocalConfigurationPayload,
                 state => state.Configuration.Count,
-                LogPartiallyAcceptedLocalConfigurationHook,
+                (parsed, accepted, warnings) => ConfigurationLoadSupport.LogEntryWarnings("object", parsed, accepted, warnings),
                 LogLocalConfigurationLoaded,
                 OnSourceOfTruthPayloadUnchanged,
                 () => ConfigurationDomainHost.PublishSyncedPayload(
@@ -1119,7 +1119,7 @@ internal static partial class ObjectDropManager
 
             try
             {
-                string entryYaml = SerializeYamlNode(mappingNode);
+                string entryYaml = ConfigurationLoadSupport.SerializeConditionedEntry(mappingNode);
                 PrefabConfigurationEntry entry =
                     Deserializer.Deserialize<PrefabConfigurationEntry>(entryYaml) ?? new PrefabConfigurationEntry();
                 entry.SourceLine = checked((int)mappingNode.Start.Line);
@@ -1134,14 +1134,6 @@ internal static partial class ObjectDropManager
         }
 
         return result;
-    }
-
-    private static string SerializeYamlNode(YamlNode node)
-    {
-        YamlStream stream = new(new YamlDocument(node));
-        using StringWriter writer = new(CultureInfo.InvariantCulture);
-        stream.Save(writer, assignAnchors: false);
-        return writer.ToString();
     }
 
     private static string DescribeYamlNode(YamlNode node)
@@ -1189,7 +1181,7 @@ internal static partial class ObjectDropManager
     private static void NormalizeEntry(PrefabConfigurationEntry entry)
     {
         entry.Prefab = (entry.Prefab ?? "").Trim();
-        NormalizeObjectConditions(entry.Conditions, $"{entry.Prefab}.conditions");
+        ConditionDialectSupport.StripCharacterOnlyFields(entry.Conditions, $"{entry.Prefab}.conditions", WarnInvalidEntry);
         NormalizeDropTable(entry.DropOnDestroyed);
         NormalizeDropTable(entry.MineRock);
         NormalizeDropTable(entry.MineRock5);
@@ -1200,11 +1192,6 @@ internal static partial class ObjectDropManager
         NormalizeDropTablePayload(entry.Fish?.ExtraDrops);
         NormalizeRandomPickableItems(entry.PickableItem?.RandomDrops);
         entry.RuleId = NormalizeOptionalRuleId(entry.RuleId) ?? BuildRuleId(entry);
-    }
-
-    private static void NormalizeObjectConditions(ConditionsDefinition? conditions, string context)
-    {
-        ConditionDialectSupport.StripUnsupportedObjectDropFields(conditions, context, WarnInvalidEntry);
     }
 
     private static string BuildRuleId(PrefabConfigurationEntry entry)

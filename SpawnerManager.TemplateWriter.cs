@@ -21,16 +21,10 @@ internal static partial class SpawnerManager
         AppendTemplateLine(builder, 1, "enabled: true");
         AppendTemplateLine(builder, 1, $"locations: [Grave1] # ex) locations[] from {PluginSettingsFacade.GetYamlDomainFilePrefix("spawner")}.locations.reference.yml # Optional");
         AppendTemplateLine(builder, 1, "conditions: # If these conditions fail, this custom entry is ignored and the original spawner behavior is used");
-        AppendTemplateLine(builder, 2, "altitude: null # ex) -1000~1000 # Range in world-height meters");
-        AppendTemplateLine(builder, 2, "distanceFromCenter: null # ex) 0~10000 # Range in meters from the world center");
         AppendTemplateLine(builder, 2, "biomes: [] # ex) [BlackForest, Mistlands] # Allowed biomes # EWD custom biome names also work when EWD is installed");
         AppendTemplateLine(builder, 2, "timeOfDay: null # ex) [night] # [day, night]");
         AppendTemplateLine(builder, 2, "requiredEnvironments: [] # ex) [Rain] # Allowed environment names");
-        AppendTemplateLine(builder, 2, "requiredGlobalKeys: [] # ex) [defeated_gdking] # Required global keys");
-        AppendTemplateLine(builder, 2, "forbiddenGlobalKeys: [] # ex) [nomap] # Forbidden global keys");
-        AppendTemplateLine(builder, 2, "inForest: null # ex) true = forest only # false = outside forest only # null or no field allows both");
         AppendTemplateLine(builder, 2, "inDungeon: null # ex) true = dungeon only # false = overworld only # null or no field allows both");
-        AppendTemplateLine(builder, 2, "insidePlayerBase: null # ex) true = near player base only # false = away from player base only # null or no field allows both # Valid for spawnArea-only entry gating");
         AppendTemplateLine(builder, 1, "spawnArea:");
         AppendTemplateLine(builder, 2, "levelUpChance: 15 # Percent chance for each extra level roll when creature level is a range");
         AppendTemplateLine(builder, 2, "spawnInterval: 30 # Seconds between spawn attempts after the timer passes");
@@ -59,11 +53,8 @@ internal static partial class SpawnerManager
         AppendTemplateLine(builder, 1, "enabled: true");
         AppendTemplateLine(builder, 1, $"locations: [Runestone_Boars] # ex) locations[] from {PluginSettingsFacade.GetYamlDomainFilePrefix("spawner")}.locations.reference.yml # Optional");
         AppendTemplateLine(builder, 1, "conditions:");
-        AppendTemplateLine(builder, 2, "altitude: null");
-        AppendTemplateLine(builder, 2, "distanceFromCenter: null");
         AppendTemplateLine(builder, 2, "biomes: []");
         AppendTemplateLine(builder, 2, "requiredEnvironments: []");
-        AppendTemplateLine(builder, 2, "inForest: null");
         AppendTemplateLine(builder, 2, "inDungeon: null");
         AppendTemplateLine(builder, 1, "creatureSpawner:");
         AppendTemplateLine(builder, 2, "creature: null # ex) Skeleton # Required creature prefab name");

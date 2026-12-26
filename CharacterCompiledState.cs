@@ -37,14 +37,10 @@ internal sealed class CachedCharacterRuntimeDropResolution
 internal sealed class CharacterRuntimeDropCacheState
 {
     public bool IsCacheable { get; set; } = true;
-    public bool UsesLevel { get; set; }
     public bool UsesFaction { get; set; }
     public bool UsesState { get; set; }
     public bool UsesTimeOfDay { get; set; }
     public bool UsesRequiredEnvironments { get; set; }
-    public bool UsesInsidePlayerBase { get; set; }
-    public string[] RequiredGlobalKeys { get; set; } = Array.Empty<string>();
-    public string[] ForbiddenGlobalKeys { get; set; } = Array.Empty<string>();
     public Dictionary<int, CachedCharacterRuntimeDropResolution> ResolutionsBySignature { get; } = new();
 }
 

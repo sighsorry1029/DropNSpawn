@@ -1702,6 +1702,7 @@ namespace DropNSpawn.Tests
             Type spawnPatcher = EwdType(ewd, "ExpandWorld.Spawn.Patcher");
             if (spawnPatcher == null) return;
             Type eventPatcher = EwdType(ewd, "ExpandWorld.Event.Patcher", true);
+            Type savedEvents = EwdType(ewd, "ExpandWorld.Event.SavedEvents");
             Type configType = ewd.GetType("ExpandWorldData.Configuration", true);
             string configPath = Path.Combine(Path.GetTempPath(), "dns-ewd-mono-" + Guid.NewGuid().ToString("N") + ".cfg");
             var config = new ConfigFile(configPath, false) { SaveOnConfigSet = false };
@@ -1729,8 +1730,29 @@ namespace DropNSpawn.Tests
             Type accelerator = null;
             HashSet<string> passthrough = null;
             string[] savedPassthrough = null;
+            void CheckSaveHooks(bool expected, string phase)
+            {
+                if (savedEvents == null) return;
+                foreach (string name in new[] { "PrepareSave", "Load" })
+                {
+                    MethodInfo hook = savedEvents.GetMethod(name == "PrepareSave" ? "TranspileSave" : "TranspileLoad", All);
+                    var info = Harmony.GetPatchInfo(AccessTools.Method(typeof(PersistentEventSystem), name));
+                    int count = info?.Transpilers.Count(p => p.owner == upstream.Id && p.PatchMethod == hook) ?? 0;
+                    Check(hook != null && count == (expected ? 1 : 0), "EWD SavedEvents " + name + ": " + phase);
+                }
+            }
             try
             {
+                if (savedEvents != null)
+                {
+                    // Support JIT compilation of the real scheduler and save hooks
+                    // without a Unity renderer or animation engine.
+                    var ids = new HarmonyMethod(typeof(ObjectStackProbe), "AnimationIds");
+                    isolation.Patch(AccessTools.Method(typeof(UnityEngine.Shader), "PropertyToID", new[] { typeof(string) }), transpiler: ids);
+                    Type animator = Assembly.Load("UnityEngine.AnimationModule").GetType("UnityEngine.Animator", true);
+                    isolation.Patch(AccessTools.Method(animator, "StringToHash", new[] { typeof(string) }), transpiler: ids);
+                    RuntimeHelpers.RunClassConstructor(typeof(PersistentEventSystem).TypeHandle);
+                }
                 if (syncedManagers)
                 {
                     // The new patcher queries native ZNet/Object state even when
@@ -1759,15 +1781,27 @@ namespace DropNSpawn.Tests
                 eventSwitch.BoxedValue = Mode(eventSwitch.SettingType, false);
                 var multipleSwitch = (ConfigEntry<bool>)configType.GetField("configMultipleEvents").GetValue(null);
                 var perPlayerSwitch = (ConfigEntry<bool>)configType.GetField("configCheckPerPlayer").GetValue(null);
-                multipleSwitch.Value = perPlayerSwitch.Value = false;
+                multipleSwitch.Value = savedEvents != null;
+                perPlayerSwitch.Value = false;
                 spawn.Invoke(null, new object[] { upstream });
                 events.Invoke(null, new object[] { upstream });
                 drops?.Invoke(null, new object[] { upstream });
                 Check(HasOwner(typeof(SpawnSystem), "Awake", upstream.Id), "EWD normal spawn lifecycle initially enabled");
+                CheckSaveHooks(true, "before handoff");
+                if (savedEvents != null)
+                {
+                    Check(HasOwner(typeof(RandEventSystem), "FixedUpdate", upstream.Id), "EWD scheduler initially enabled");
+                    savedEvents.GetField("Pending", All).SetValue(null, "fixture");
+                }
                 bool testFailure = File.Exists(Path.Combine(Path.GetDirectoryName(typeof(CompatibilityProbe).Assembly.Location), "ewd-handoff-failure"));
                 if (testFailure)
                 {
                     Check(syncedManagers, "rollback fixture requires EWD synced-manager lifecycle");
+                    // Older managers also installed a ZNet.Awake callback.
+                    bool hadNetworkHook = HasOwner(typeof(ZNet), "Awake", upstream.Id);
+                    bool LifecycleRestored() => HasOwner(typeof(SpawnSystem), "Awake", upstream.Id) &&
+                        HasOwner(typeof(RandEventSystem), "Awake", upstream.Id) &&
+                        HasOwner(typeof(ZNet), "Awake", upstream.Id) == hadNetworkHook;
                     // Deliberately add an EWD-owned callback outside its registry so
                     // the ownership guard must reject the handoff after refreshing.
                     upstream.Patch(AccessTools.Method(typeof(CompatibilityProbe), nameof(RegistrySentinel)),
@@ -1782,20 +1816,25 @@ namespace DropNSpawn.Tests
                     Check(passthrough.SetEquals(savedPassthrough), "failed handoff restores user passthrough entries");
                     upstream.Unpatch(AccessTools.Method(typeof(CompatibilityProbe), nameof(RegistrySentinel)), HarmonyPatchType.All, upstream.Id);
                     Check(!Harmony.GetAllPatchedMethods().Any(method => Harmony.GetPatchInfo(method).Owners.Contains(compatibility.Id)), "failed handoff removes all DNS compatibility callbacks");
-                    Check(HasOwner(typeof(SpawnSystem), "Awake", upstream.Id) && HasOwner(typeof(ZNet), "Awake", upstream.Id), "failed handoff restores EWD lifecycle registration");
+                    Check(LifecycleRestored(), "failed handoff restores EWD lifecycle registration");
+                    CheckSaveHooks(true, "rollback");
+                    if (savedEvents != null)
+                        Check(savedEvents.GetField("Pending", All).GetValue(null) == null, "EWD cleanup ran before rollback");
                     FlushStartupAccelerator(accelerator);
                     Check(!Harmony.GetAllPatchedMethods().Any(method => Harmony.GetPatchInfo(method).Owners.Contains(compatibility.Id)), "deferred flush cannot resurrect failed DNS compatibility callbacks");
-                    Check(HasOwner(typeof(ZNet), "Awake", upstream.Id), "deferred flush preserves restored EWD ownership");
+                    Check(LifecycleRestored(), "deferred flush preserves restored EWD ownership");
+                    CheckSaveHooks(true, "rollback after flush");
                     return;
                 }
-                // Installing the upstream scheduler needs Player/Animator native
-                // initialization. Verify its disabled gates here; removal of an
-                // already-installed scheduler remains an in-game check.
+                // Exercise both scheduled and per-player gates on subsequent refresh.
                 eventSwitch.BoxedValue = Mode(eventSwitch.SettingType, true);
                 multipleSwitch.Value = perPlayerSwitch.Value = true;
                 // Supply the EWD Harmony instance directly: full EWD/ServerSync
                 // startup needs Unity and is intentionally outside this probe.
                 compat.GetMethod("InstallPatches", All).Invoke(null, new object[] { compatibility, ewd, upstream });
+                CheckSaveHooks(false, "after handoff");
+                if (savedEvents != null)
+                    Check(savedEvents.GetField("Pending", All).GetValue(null) == null, "EWD scheduler cleanup clears pending restore");
                 Type persistent = ewd.GetType("ExpandWorldData.PersistentEvents.PersistentEventManager");
                 var owns = (Func<bool>)mod.GetType("DropNSpawn.PersistentEventOverrides", true)
                     .GetMethod("BindEwdOwnership", All).Invoke(null, null);
@@ -1823,9 +1862,11 @@ namespace DropNSpawn.Tests
                     FlushStartupAccelerator(accelerator);
                     RegistrySentinel();
                     Check(postfixCalls == calls + 1, "queued unrelated wrapper applies at batch flush");
-                    Check(!HasOwner(typeof(ZNet), "Awake", upstream.Id), "batch flush cannot resurrect removed EWD ownership");
+                    Check(!HasOwner(typeof(RandEventSystem), "Awake", upstream.Id), "batch flush cannot resurrect removed EWD ownership");
+                    CheckSaveHooks(false, "after flush");
                 }
                 Check(!HasOwner(typeof(SpawnSystem), "Awake", upstream.Id), "DNS removes already-installed EWD spawn lifecycle");
+                CheckEwdEventLookup(mod, ewd, config, bind, multipleSwitch);
                 if (requirementsApi) CheckAltBiomeRequirements(mod, ewd, upstream);
                 Check(!HasOwner(typeof(RandEventSystem), "FixedUpdate", upstream.Id), "DNS keeps EWD scheduler disabled despite saved true setting");
                 spawn.Invoke(null, new object[] { upstream });
@@ -1833,6 +1874,7 @@ namespace DropNSpawn.Tests
                 drops?.Invoke(null, new object[] { upstream });
                 Check(!HasOwner(typeof(SpawnSystem), "Awake", upstream.Id) && !HasOwner(typeof(RandEventSystem), "FixedUpdate", upstream.Id),
                     "EWD runtime patch refresh cannot reclaim DNS domains");
+                CheckSaveHooks(false, "server refresh");
                 if (syncedManagers)
                 {
                     Check(!HasOwner(typeof(ZoneSystem), "Start", upstream.Id) && !HasOwner(typeof(RandEventSystem), "Awake", upstream.Id) &&
@@ -1860,6 +1902,7 @@ namespace DropNSpawn.Tests
                     EwdType(ewd, "ExpandWorld.Spawn.SpawnManager", true).GetField("Override").SetValue(null, null);
                     ewdServer = false;
                     events.Invoke(null, new object[] { upstream });
+                    CheckSaveHooks(false, "client refresh");
                     Check(!HasOwner(typeof(SpawnSystem), "Awake", upstream.Id) && !HasOwner(typeof(RandEventSystem), "Awake", upstream.Id),
                         "client-side EWD lifecycle refresh stays suppressed");
                 }
@@ -1917,6 +1960,79 @@ namespace DropNSpawn.Tests
                 upstream.UnpatchSelf();
                 if (accelerator != null) StopStartupAccelerator(accelerator);
                 isolation.UnpatchSelf();
+            }
+        }
+
+        private static void CheckEwdEventLookup(Assembly mod, Assembly ewd, ConfigFile config, MethodInfo bind, ConfigEntry<bool> upstreamMultiple)
+        {
+            MethodInfo api = ewd.GetType("ExpandWorldData.Api", true).GetMethod("GetCurrentRandomEvent", new[] { typeof(UnityEngine.Vector3) });
+            Type manager = mod.GetType("DropNSpawn.EventManager", true);
+            FieldInfo mode = mod.GetType("DropNSpawn.EventGlobalConfig", true).GetField("_eventSchedulingMode", All);
+            Type modeType = mode.FieldType.GetGenericArguments()[0];
+            var setting = (ConfigEntryBase)bind.MakeGenericMethod(modeType).Invoke(config,
+                new object[] { "test", "DNS scheduling", Enum.Parse(modeType, "Vanilla"), "" });
+            FieldInfo instance = typeof(RandEventSystem).GetFields(All).Single(f => f.IsStatic && f.FieldType == typeof(RandEventSystem));
+            FieldInfo net = AccessTools.Field(typeof(ZNet), "m_instance"), server = AccessTools.Field(typeof(ZNet), "m_isServer");
+            FieldInfo[] fields = { instance, net, server, mode };
+            object[] previous = fields.Select(f => f.GetValue(null)).ToArray();
+            var active = (List<RandomEvent>)manager.GetField("MultipleActiveEvents", All).GetValue(null);
+            var previousEvents = active.ToArray();
+            bool previousSwitch = upstreamMultiple.Value;
+            var scene = new Harmony("DropNSpawn.isolated.ewd.event-query");
+            RandomEvent Query(float x) => (RandomEvent)api.Invoke(null, new object[] { new UnityEngine.Vector3(x, 0, 0) });
+            RandomEvent Create(float x)
+            {
+                var ev = (RandomEvent)FormatterServices.GetUninitializedObject(typeof(RandomEvent));
+                ev.m_pos = new UnityEngine.Vector3(x, 0, 0);
+                return ev;
+            }
+            try
+            {
+                // Isolate only Unity's native object identity, not the lookup or network role.
+                foreach (string name in new[] { "GetCurrentRandomEventAt", "IsEventServer" })
+                    scene.Patch(manager.GetMethod(name, All), transpiler: new HarmonyMethod(typeof(CompatibilityProbe), nameof(IsolateTimerIdentity)));
+                mode.SetValue(null, setting);
+                net.SetValue(null, FormatterServices.GetUninitializedObject(typeof(ZNet)));
+                server.SetValue(null, true);
+                var system = (RandEventSystem)FormatterServices.GetUninitializedObject(typeof(RandEventSystem));
+                instance.SetValue(null, system);
+                FieldInfo random = AccessTools.Field(typeof(RandEventSystem), "m_randomEvent");
+                RandomEvent native = Create(50), left = Create(-80), right = Create(80);
+                random.SetValue(system, native);
+                active.Clear();
+                active.Add(left);
+                active.Add(right);
+                foreach (bool enabled in new[] { true, false })
+                {
+                    upstreamMultiple.Value = enabled;
+                    setting.BoxedValue = Enum.Parse(modeType, "Vanilla");
+                    Check(ReferenceEquals(Query(-80), native), "EWD API uses native current event in vanilla mode");
+                    foreach (string name in new[] { "MultipleGlobal", "MultiplePerPlayer" })
+                    {
+                        setting.BoxedValue = Enum.Parse(modeType, name);
+                        server.SetValue(null, false);
+                        Check(ReferenceEquals(Query(-80), native), "client uses the event it received: " + name);
+                        server.SetValue(null, true);
+                        Check(ReferenceEquals(Query(-75), left) && ReferenceEquals(Query(75), right),
+                            "host uses the queried point, not the host's event: " + name);
+                        random.SetValue(system, null);
+                        Check(ReferenceEquals(Query(75), right), "dedicated server needs no selected local event: " + name);
+                        random.SetValue(system, native);
+                    }
+                }
+                instance.SetValue(null, null);
+                Check(Query(75) == null, "no event system during teardown");
+                instance.SetValue(null, system);
+                active.Clear();
+                Check(Query(75) == null, "empty server list cannot return a stale local event");
+            }
+            finally
+            {
+                scene.UnpatchSelf();
+                active.Clear();
+                active.AddRange(previousEvents);
+                for (int i = 0; i < fields.Length; i++) fields[i].SetValue(null, previous[i]);
+                upstreamMultiple.Value = previousSwitch;
             }
         }
 

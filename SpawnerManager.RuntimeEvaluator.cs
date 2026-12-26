@@ -61,8 +61,7 @@ internal static partial class SpawnerManager
             return;
         }
 
-        IReadOnlyList<SpawnerRuntimeEntry> runtimeEntries = entryCache!.RuntimeEntries;
-        if (runtimeEntries.Count == 0)
+        if (entryCache!.Template.RuntimeEntries.Count == 0)
         {
             ClearSpawnAreaDynamicRuntimeState(spawnArea, clearMatchingCache: true);
             return;
@@ -76,22 +75,15 @@ internal static partial class SpawnerManager
             return;
         }
 
-        ArmNextRuntimeEvaluationWindow(entryCache, localRuntimeState, runtimeContext);
-        int runtimeSignature = ComputeRuntimeConditionSignature(spawnArea.gameObject, entryCache, localRuntimeState, runtimeContext);
+        ArmNextRuntimeEvaluationWindow(localRuntimeState, runtimeContext);
+        int runtimeSignature = ComputeRuntimeConditionSignature(entryCache.Template, runtimeContext);
         if (RuntimeStateStore.TryGetRuntimeSignature(spawnArea, out int previousSignature) &&
             previousSignature == runtimeSignature)
         {
             return;
         }
 
-        TrySelectWinningSpawnerEntryForRuntime(
-            spawnArea.gameObject,
-            entryCache,
-            forSpawnArea: true,
-            runtimeContext,
-            localRuntimeState,
-            runtimeSignature,
-            out SpawnerRuntimeEntry? winningEntry);
+        SpawnerRuntimeEntry? winningEntry = SelectWinningSpawnerEntryForRuntime(entryCache, runtimeContext, runtimeSignature);
         if (HasMatchingAppliedWinningEntry(localRuntimeState, entryCache, configPrefabName, winningEntry))
         {
             RuntimeStateStore.SetRuntimeSignature(spawnArea, runtimeSignature);
@@ -150,8 +142,7 @@ internal static partial class SpawnerManager
             return;
         }
 
-        IReadOnlyList<SpawnerRuntimeEntry> runtimeEntries = entryCache!.RuntimeEntries;
-        if (runtimeEntries.Count == 0)
+        if (entryCache!.Template.RuntimeEntries.Count == 0)
         {
             ClearCreatureSpawnerDynamicRuntimeState(creatureSpawner, clearMatchingCache: true);
             return;
@@ -165,22 +156,15 @@ internal static partial class SpawnerManager
             return;
         }
 
-        ArmNextRuntimeEvaluationWindow(entryCache, localRuntimeState, runtimeContext);
-        int runtimeSignature = ComputeRuntimeConditionSignature(creatureSpawner.gameObject, entryCache, localRuntimeState, runtimeContext);
+        ArmNextRuntimeEvaluationWindow(localRuntimeState, runtimeContext);
+        int runtimeSignature = ComputeRuntimeConditionSignature(entryCache.Template, runtimeContext);
         if (RuntimeStateStore.TryGetRuntimeSignature(creatureSpawner, out int previousSignature) &&
             previousSignature == runtimeSignature)
         {
             return;
         }
 
-        TrySelectWinningSpawnerEntryForRuntime(
-            creatureSpawner.gameObject,
-            entryCache,
-            forSpawnArea: false,
-            runtimeContext,
-            localRuntimeState,
-            runtimeSignature,
-            out SpawnerRuntimeEntry? winningEntry);
+        SpawnerRuntimeEntry? winningEntry = SelectWinningSpawnerEntryForRuntime(entryCache, runtimeContext, runtimeSignature);
         if (HasMatchingAppliedWinningEntry(localRuntimeState, entryCache, configPrefabName, winningEntry))
         {
             RuntimeStateStore.SetRuntimeSignature(creatureSpawner, runtimeSignature);
@@ -223,9 +207,7 @@ internal static partial class SpawnerManager
 
     private static void UpdateSpawnAreaRuntimeSignature(SpawnArea spawnArea, IEnumerable<SpawnerRuntimeEntry>? entries, MatchingEntryCache? entryCache = null)
     {
-        IReadOnlyList<SpawnerRuntimeEntry> runtimeEntries = entryCache?.RuntimeEntries ??
-                                                            entries?.Where(entry => entry.RuntimeReconcile).ToList() ??
-                                                            new List<SpawnerRuntimeEntry>();
+        var runtimeEntries = GetRuntimeEntries(entries, entryCache);
         if (runtimeEntries.Count == 0)
         {
             ClearSpawnAreaDynamicRuntimeState(spawnArea);
@@ -233,15 +215,13 @@ internal static partial class SpawnerManager
         }
 
         RuntimeStateStore.SetRuntimeSignature(spawnArea, entryCache != null
-            ? ComputeSpawnAreaRuntimeSignature(spawnArea, entryCache)
-            : ComputeSpawnAreaRuntimeSignature(spawnArea, runtimeEntries));
+            ? ComputeRuntimeConditionSignature(entryCache.Template, GetRuntimeContextSnapshot())
+            : ComputeRuntimeConditionSignature(spawnArea.gameObject, runtimeEntries));
     }
 
     private static void UpdateCreatureSpawnerRuntimeSignature(CreatureSpawner creatureSpawner, IEnumerable<SpawnerRuntimeEntry>? entries, MatchingEntryCache? entryCache = null)
     {
-        IReadOnlyList<SpawnerRuntimeEntry> runtimeEntries = entryCache?.RuntimeEntries ??
-                                                            entries?.Where(entry => entry.RuntimeReconcile).ToList() ??
-                                                            new List<SpawnerRuntimeEntry>();
+        var runtimeEntries = GetRuntimeEntries(entries, entryCache);
         if (runtimeEntries.Count == 0)
         {
             ClearCreatureSpawnerDynamicRuntimeState(creatureSpawner);
@@ -249,106 +229,44 @@ internal static partial class SpawnerManager
         }
 
         RuntimeStateStore.SetRuntimeSignature(creatureSpawner, entryCache != null
-            ? ComputeCreatureSpawnerRuntimeSignature(creatureSpawner, entryCache)
-            : ComputeCreatureSpawnerRuntimeSignature(creatureSpawner, runtimeEntries));
+            ? ComputeRuntimeConditionSignature(entryCache.Template, GetRuntimeContextSnapshot())
+            : ComputeRuntimeConditionSignature(creatureSpawner.gameObject, runtimeEntries));
     }
 
-    private static int ComputeSpawnAreaRuntimeSignature(SpawnArea spawnArea, MatchingEntryCache entryCache)
-    {
-        return ComputeRuntimeConditionSignature(
-            spawnArea.gameObject,
-            entryCache,
-            RuntimeStateStore.GetOrCreateLocalRuntimeState(spawnArea));
-    }
+    private static IReadOnlyList<SpawnerRuntimeEntry> GetRuntimeEntries(
+        IEnumerable<SpawnerRuntimeEntry>? entries, MatchingEntryCache? entryCache) =>
+        entryCache?.Template.RuntimeEntries ?? entries?.Where(entry => entry.RuntimeReconcile).ToList() ?? new();
 
-    private static int ComputeCreatureSpawnerRuntimeSignature(CreatureSpawner creatureSpawner, MatchingEntryCache entryCache)
-    {
-        return ComputeRuntimeConditionSignature(
-            creatureSpawner.gameObject,
-            entryCache,
-            RuntimeStateStore.GetOrCreateLocalRuntimeState(creatureSpawner));
-    }
-
-    private static int ComputeSpawnAreaRuntimeSignature(SpawnArea spawnArea, IEnumerable<SpawnerRuntimeEntry> entries)
+    private static int ComputeRuntimeConditionSignature(GameObject gameObject, IReadOnlyList<SpawnerRuntimeEntry> entries)
     {
         int signature = 17;
-        foreach (SpawnerRuntimeEntry entry in entries ?? Enumerable.Empty<SpawnerRuntimeEntry>())
+        foreach (SpawnerRuntimeEntry entry in entries)
         {
-            if (!entry.RuntimeReconcile)
-            {
-                continue;
-            }
-
             signature = CombineRuntimeSignature(signature, entry.RuleId);
-            bool topLevelSatisfied = !HasRuntimeEntryConditions(entry) ||
-                                     DropConditionEvaluator.AreSatisfied(spawnArea.gameObject, entry.Conditions);
-            signature = CombineRuntimeSignature(signature, topLevelSatisfied);
+            signature = CombineRuntimeSignature(signature, DropConditionEvaluator.AreSatisfied(gameObject, entry.Conditions));
         }
 
         return signature;
     }
 
-    private static int ComputeRuntimeConditionSignature(GameObject gameObject, MatchingEntryCache entryCache, LocalRuntimeState localRuntimeState)
-    {
-        return ComputeRuntimeConditionSignature(gameObject, entryCache, localRuntimeState, GetRuntimeContextSnapshot());
-    }
-
     private static int ComputeRuntimeConditionSignature(
-        GameObject gameObject,
-        MatchingEntryCache entryCache,
-        LocalRuntimeState localRuntimeState,
+        SharedMatchingEntryTemplate template,
         RuntimeContextSnapshot runtimeContext)
     {
         int signature = 17;
-        foreach (SpawnerRuntimeEntry entry in entryCache.RuntimeEntries)
+        foreach (SpawnerRuntimeEntry entry in template.RuntimeEntries)
         {
             signature = CombineRuntimeSignature(signature, entry.RuleId);
         }
 
-        if (entryCache.UsesTimeOfDay)
+        if (template.UsesTimeOfDay)
         {
             signature = CombineRuntimeSignature(signature, runtimeContext.TimeOfDayPhaseMarker);
         }
 
-        if (entryCache.UsesRequiredEnvironments)
+        if (template.UsesRequiredEnvironments)
         {
             signature = CombineRuntimeSignature(signature, runtimeContext.EnvironmentName);
-        }
-
-        if (entryCache.UsesInsidePlayerBase)
-        {
-            signature = CombineRuntimeSignature(signature, GetInsidePlayerBaseState(gameObject, localRuntimeState));
-        }
-
-        foreach (string key in entryCache.RuntimeRequiredGlobalKeys)
-        {
-            signature = CombineRuntimeSignature(signature, key);
-            signature = CombineRuntimeSignature(signature, GetGlobalKeyState(runtimeContext, key));
-        }
-
-        foreach (string key in entryCache.RuntimeForbiddenGlobalKeys)
-        {
-            signature = CombineRuntimeSignature(signature, key);
-            signature = CombineRuntimeSignature(signature, GetGlobalKeyState(runtimeContext, key));
-        }
-
-        return signature;
-    }
-
-    private static int ComputeCreatureSpawnerRuntimeSignature(CreatureSpawner creatureSpawner, IEnumerable<SpawnerRuntimeEntry> entries)
-    {
-        int signature = 17;
-        foreach (SpawnerRuntimeEntry entry in entries ?? Enumerable.Empty<SpawnerRuntimeEntry>())
-        {
-            if (!entry.RuntimeReconcile)
-            {
-                continue;
-            }
-
-            signature = CombineRuntimeSignature(signature, entry.RuleId);
-            bool satisfied = !HasRuntimeEntryConditions(entry) ||
-                             DropConditionEvaluator.AreSatisfied(creatureSpawner.gameObject, entry.Conditions);
-            signature = CombineRuntimeSignature(signature, satisfied);
         }
 
         return signature;
@@ -400,7 +318,7 @@ internal static partial class SpawnerManager
             return false;
         }
 
-        if (!string.Equals(localRuntimeState.LastAppliedResolvedLocationKey, entryCache.ResolvedLocationKey, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(localRuntimeState.LastAppliedResolvedLocationKey, entryCache.Template.ResolvedLocationKey, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -417,7 +335,7 @@ internal static partial class SpawnerManager
     {
         localRuntimeState.HasAppliedWinningEntrySelection = true;
         localRuntimeState.LastAppliedConfigPrefabName = configPrefabName ?? "";
-        localRuntimeState.LastAppliedResolvedLocationKey = entryCache.ResolvedLocationKey ?? "";
+        localRuntimeState.LastAppliedResolvedLocationKey = entryCache.Template.ResolvedLocationKey ?? "";
         localRuntimeState.LastAppliedWinningEntryRuleId = winningEntry?.RuleId ?? "";
     }
 
@@ -463,31 +381,6 @@ internal static partial class SpawnerManager
         return RuntimeStateStore.SetRuntimeContextSnapshot(snapshot);
     }
 
-    private static bool GetInsidePlayerBaseState(GameObject gameObject, LocalRuntimeState localRuntimeState)
-    {
-        float now = Time.realtimeSinceStartup;
-        if (now - localRuntimeState.LastInsidePlayerBaseSampleTime >= 0.5f)
-        {
-            localRuntimeState.IsInsidePlayerBase =
-                EffectArea.IsPointInsideArea(gameObject.transform.position, EffectArea.Type.PlayerBase) != null;
-            localRuntimeState.LastInsidePlayerBaseSampleTime = now;
-        }
-
-        return localRuntimeState.IsInsidePlayerBase;
-    }
-
-    private static bool GetGlobalKeyState(RuntimeContextSnapshot runtimeContext, string key)
-    {
-        if (runtimeContext.GlobalKeyStates.TryGetValue(key, out bool value))
-        {
-            return value;
-        }
-
-        value = ZoneSystem.instance != null && ZoneSystem.instance.GetGlobalKey(key);
-        runtimeContext.GlobalKeyStates[key] = value;
-        return value;
-    }
-
     private static bool ShouldEvaluateRuntimeState(
         MatchingEntryCache entryCache,
         LocalRuntimeState localRuntimeState,
@@ -498,13 +391,13 @@ internal static partial class SpawnerManager
             return true;
         }
 
-        if (entryCache.UsesTimeOfDay &&
+        if (entryCache.Template.UsesTimeOfDay &&
             localRuntimeState.LastObservedTimeOfDayPhaseMarker != runtimeContext.TimeOfDayPhaseMarker)
         {
             return true;
         }
 
-        if (entryCache.UsesRequiredEnvironments &&
+        if (entryCache.Template.UsesRequiredEnvironments &&
             !string.Equals(localRuntimeState.LastObservedEnvironmentName, runtimeContext.EnvironmentName, StringComparison.Ordinal))
         {
             return true;
@@ -514,37 +407,11 @@ internal static partial class SpawnerManager
     }
 
     private static void ArmNextRuntimeEvaluationWindow(
-        MatchingEntryCache entryCache,
         LocalRuntimeState localRuntimeState,
         RuntimeContextSnapshot runtimeContext)
     {
         localRuntimeState.LastObservedTimeOfDayPhaseMarker = runtimeContext.TimeOfDayPhaseMarker;
         localRuntimeState.LastObservedEnvironmentName = runtimeContext.EnvironmentName;
-
-        bool usesOnlyInsidePlayerBase =
-            entryCache.UsesInsidePlayerBase &&
-            !entryCache.UsesTimeOfDay &&
-            !entryCache.UsesRequiredEnvironments &&
-            entryCache.RuntimeRequiredGlobalKeys.Count == 0 &&
-            entryCache.RuntimeForbiddenGlobalKeys.Count == 0;
-
-        float interval = usesOnlyInsidePlayerBase
-            ? RuntimeEvaluationIntervalInsidePlayerBaseOnlySeconds
-            : RuntimeEvaluationIntervalSeconds;
-        localRuntimeState.NextRuntimeEvaluationTime = Time.realtimeSinceStartup + interval;
-    }
-
-    private static bool AreRuntimeSpawnerConditionsSatisfied(
-        GameObject gameObject,
-        ConditionsDefinition? conditions,
-        RuntimeContextSnapshot runtimeContext,
-        LocalRuntimeState localRuntimeState)
-    {
-        return DropConditionEvaluator.AreDynamicConditionsSatisfied(
-            conditions,
-            runtimeContext.TimeOfDayPhaseMarker,
-            runtimeContext.EnvironmentName,
-            GetInsidePlayerBaseState(gameObject, localRuntimeState),
-            key => GetGlobalKeyState(runtimeContext, key));
+        localRuntimeState.NextRuntimeEvaluationTime = Time.realtimeSinceStartup + RuntimeEvaluationIntervalSeconds;
     }
 }

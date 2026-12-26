@@ -77,17 +77,16 @@ internal static partial class Program
             AddYamlEntry("Null", "characterDrop: { drops: null }");
             AddYamlEntry("Empty", "characterDrop: { drops: [] }");
             AddYamlEntry("InvalidOnly", "characterDrop: { drops: [{ item: ' ' }] }");
-            AddEntry("ConditionalInvalidOnly", "{\"Conditions\":{\"Level\":{\"Min\":2}},\"CharacterDrop\":{\"Drops\":[{\"Item\":\" \"}]}}");
-            object levelEmpty = AddEntry("LevelEmpty", "{\"Conditions\":{\"Level\":{\"Min\":2,\"Max\":5}},\"CharacterDrop\":{\"Drops\":[]}}");
+            AddEntry("ConditionalInvalidOnly", "{\"Conditions\":{\"States\":[\"Tamed\"]},\"CharacterDrop\":{\"Drops\":[{\"Item\":\" \"}]}}");
+            object stateEmpty = AddEntry("StateEmpty", "{\"Conditions\":{\"States\":[\"Tamed\"]},\"CharacterDrop\":{\"Drops\":[]}}");
             AddEntry("LocationEmpty", "{\"Conditions\":{\"Locations\":[\"Crypt\"]},\"CharacterDrop\":{\"Drops\":[]}}");
             AddEntry("DynamicEmpty", """
                 {"Conditions":{"States":["Tamed"],"Factions":["Animals"],"TimeOfDay":{"Values":["day"]},
-                 "RequiredEnvironments":["Clear"],"InsidePlayerBase":true,
-                 "RequiredGlobalKeys":[" boss ","boss"],"ForbiddenGlobalKeys":[" blocked ","blocked"]},
+                 "RequiredEnvironments":["Clear"]},
                  "CharacterDrop":{"Drops":[]}}
                 """);
             AddEntry("MixedEmpty", "{\"CharacterDrop\":{\"Drops\":[]}}");
-            AddEntry("MixedEmpty", "{\"Conditions\":{\"Level\":{\"Min\":2}},\"CharacterDrop\":{\"Drops\":[]}}");
+            AddEntry("MixedEmpty", "{\"Conditions\":{\"States\":[\"Tamed\"]},\"CharacterDrop\":{\"Drops\":[]}}");
             AddEntry("MixedEmpty", "{\"CharacterDrop\":{\"Drops\":null}}");
             AddEntry("MixedEmpty", "{\"CharacterDrop\":{\"Drops\":[{\"Item\":\"\"}]}}");
 
@@ -102,18 +101,15 @@ internal static partial class Program
             Check(staticDefinitions.Contains("Empty") && ((IList)staticDefinitions["Empty"]!).Count == 0 &&
                   ((IList)staticDrops["Empty"]!).Count == 0 && !runtimeRules.Contains("Empty"),
                 "Character explicit empty: static override is retained");
-            Check(!staticDrops.Contains("LevelEmpty") && ((IList)runtimeRules["LevelEmpty"]!).Count == 1 &&
-                  ReferenceEquals(Property(((IList)runtimeRules["LevelEmpty"]!)[0]!, "Entry"), levelEmpty),
+            Check(!staticDrops.Contains("StateEmpty") && ((IList)runtimeRules["StateEmpty"]!).Count == 1 &&
+                  ReferenceEquals(Property(((IList)runtimeRules["StateEmpty"]!)[0]!, "Entry"), stateEmpty),
                 "Character conditional empty: rule stays in runtime evaluation");
-            Check((bool)Property(caches["LevelEmpty"]!, "UsesLevel")! && (bool)Property(caches["LevelEmpty"]!, "IsCacheable")!,
-                "Character level empty: level participates in cache key");
+            Check((bool)Property(caches["StateEmpty"]!, "UsesState")! && (bool)Property(caches["StateEmpty"]!, "IsCacheable")!,
+                "Character state empty: state participates in cache key");
             Check(!(bool)Property(caches["LocationEmpty"]!, "IsCacheable")!,
                 "Character location empty: spatial rule is not cached by dynamic signature");
-            foreach (string flag in new[] { "UsesState", "UsesFaction", "UsesTimeOfDay", "UsesRequiredEnvironments", "UsesInsidePlayerBase" })
+            foreach (string flag in new[] { "UsesState", "UsesFaction", "UsesTimeOfDay", "UsesRequiredEnvironments" })
                 Check((bool)Property(caches["DynamicEmpty"]!, flag)!, $"Character dynamic empty: {flag}");
-            Check(((string[])Property(caches["DynamicEmpty"]!, "RequiredGlobalKeys")!).SequenceEqual(new[] { "boss" }) &&
-                  ((string[])Property(caches["DynamicEmpty"]!, "ForbiddenGlobalKeys")!).SequenceEqual(new[] { "blocked" }),
-                "Character dynamic empty: cache keys are normalized and deduplicated");
             Check(((IList)staticDrops["MixedEmpty"]!).Count == 0 && ((IList)runtimeRules["MixedEmpty"]!).Count == 1,
                 "Character mixed empty/null/invalid: static and conditional overrides coexist");
 

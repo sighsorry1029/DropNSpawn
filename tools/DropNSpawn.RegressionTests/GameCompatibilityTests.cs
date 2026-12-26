@@ -433,8 +433,9 @@ internal static partial class Program
         if (oldVersion == newVersion) return false;
         Check((domain == "SpawnSystem" && oldVersion is 3 or 4 && newVersion == 5) ||
               (domain == "Event" && oldVersion == 2 && newVersion == 3) ||
-              (domain == "Spawner" && oldVersion == 7 && newVersion == 8) ||
-              (domain == "Character" && oldVersion == 10 && newVersion == 11), domain + ": explicit schema upgrade");
+              (domain == "Object" && oldVersion is 7 or 8 && newVersion == 9) ||
+              (domain == "Spawner" && oldVersion is 7 or 8 or 9 && newVersion == 10) ||
+              (domain == "Character" && oldVersion is 10 or 11 or 12 && newVersion == 13), domain + ": explicit schema upgrade");
         var fixture = Fixtures.Single(f => f.Domain == domain);
         byte[] oldBytes = Serialize(baseline, baselineSchema);
         byte[] newBytes = Serialize(current, currentSchema);
@@ -587,5 +588,21 @@ internal static partial class Program
         var yaml = new StringBuilder();
         Invoke(manager, null, "AppendYamlSpawnSystemSpawnBlock", yaml, 0, reference, Activator.CreateInstance(spawnType)!, false);
         Check(yaml.ToString().Contains("requiredPersistentEvent:"), "persistent event: YAML writer includes gate");
+
+        // A full scaffold copied into an override must not invent a spawn requirement.
+        object spawn = Property(reference, "SpawnSystem")!;
+        SetProperty(spawn, "RequiredGlobalKey", "");
+        SetProperty(spawn, "RequiredPersistentEvent", "");
+        SetProperty(spawn, "Name", "Boar: #1");
+        yaml.Clear();
+        Invoke(manager, null, "AppendConfigurationEntry", yaml, reference);
+        object parsed = Invoke(manager, null, "ParseConfiguration", yaml.ToString(), "DNS_spawnsystem.full.yml")!;
+        var rows = (IList)Property(parsed, "Configuration")!;
+        Check(rows.Count == 1 && ((IList)Property(parsed, "Warnings")!).Count == 0, "SpawnSystem: full scaffold parses cleanly");
+        object roundTrip = Property(rows[0]!, "SpawnSystem")!;
+        Check(Property(roundTrip, "RequiredGlobalKey") is "" && Property(roundTrip, "RequiredPersistentEvent") is "",
+            "SpawnSystem: empty global key and persistent event stay empty in the full scaffold");
+        Check(Property(roundTrip, "Name") is "Boar: #1" && Property(roundTrip, "Data") == null,
+            "SpawnSystem: quoted strings and null stay distinct from empty strings");
     }
 }

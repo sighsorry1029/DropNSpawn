@@ -35,7 +35,7 @@ internal static partial class CharacterDropManager
             InitializeRuntime = Initialize,
             OnGameDataReady = OnGameDataReady,
             HandleExpandWorldDataReady = HandleExpandWorldDataReady,
-            DtoVersion = 11,
+            DtoVersion = 13,
             TransportProfile = DomainTransportProfile.SmallConfig,
             DisplayName = "character",
             CacheDirectoryName = "character",
@@ -71,7 +71,6 @@ internal static partial class CharacterDropManager
         public int Frame { get; set; }
         public int TimeOfDayPhaseMarker { get; set; }
         public string EnvironmentName { get; set; } = "";
-        public Dictionary<string, bool> GlobalKeyStates { get; } = new(StringComparer.Ordinal);
     }
 
     private static readonly object Sync = new();
@@ -121,7 +120,7 @@ internal static partial class CharacterDropManager
                 CommitSyncedConfigurationState,
                 RejectLocalConfigurationPayload,
                 state => state.Configuration.Count,
-                LogPartiallyAcceptedLocalConfiguration,
+                (parsed, accepted, warnings) => ConfigurationLoadSupport.LogEntryWarnings("character", parsed, accepted, warnings),
                 LogLocalConfigurationLoaded,
                 OnSourceOfTruthPayloadUnchanged,
                 () => ConfigurationDomainHost.PublishSyncedPayload(
@@ -676,7 +675,7 @@ internal static partial class CharacterDropManager
 
             try
             {
-                string entryYaml = SerializeYamlNode(mappingNode);
+                string entryYaml = ConfigurationLoadSupport.SerializeConditionedEntry(mappingNode);
                 CharacterDropPrefabEntry entry =
                     Deserializer.Deserialize<CharacterDropPrefabEntry>(entryYaml) ?? new CharacterDropPrefabEntry();
                 entry.SourceLine = checked((int)mappingNode.Start.Line);
@@ -691,14 +690,6 @@ internal static partial class CharacterDropManager
         }
 
         return result;
-    }
-
-    private static string SerializeYamlNode(YamlNode node)
-    {
-        YamlStream stream = new(new YamlDocument(node));
-        using StringWriter writer = new(CultureInfo.InvariantCulture);
-        stream.Save(writer, assignAnchors: false);
-        return writer.ToString();
     }
 
     private static string DescribeYamlNode(YamlNode node)
@@ -1158,8 +1149,6 @@ internal static partial class CharacterDropManager
             bool hasStaticOverride = false;
             List<CompiledCharacterDropRule> runtimeRules = new();
             CharacterRuntimeDropCacheState runtimeDropCacheState = new();
-            HashSet<string>? requiredGlobalKeys = null;
-            HashSet<string>? forbiddenGlobalKeys = null;
             foreach (CharacterDropPrefabEntry entry in entries)
             {
                 if (entry.CharacterDrop == null)
@@ -1174,7 +1163,7 @@ internal static partial class CharacterDropManager
                     continue;
                 }
 
-                // Character-specific predicates like level/state/faction must be
+                // Character-specific predicates like state/faction must be
                 // evaluated against the live character, not folded into prefab static drops.
                 bool requiresRuntimeEvaluation = DropConditionEvaluator.HasCharacterConditions(entry.Conditions);
                 // Empty lists participate in the existing union of matching rules:
@@ -1203,25 +1192,17 @@ internal static partial class CharacterDropManager
                 {
                     runtimeRules.Add(runtimeRule);
                     ConditionsDefinition? conditions = entry.Conditions;
-                    runtimeDropCacheState.UsesLevel |= conditions?.Level?.HasValues() == true ||
-                                                       conditions?.MinLevel.HasValue == true ||
-                                                       conditions?.MaxLevel.HasValue == true;
-                    runtimeDropCacheState.UsesFaction |= HasConfiguredConditionValues(conditions?.Factions);
-                    runtimeDropCacheState.UsesState |= HasConfiguredConditionValues(conditions?.States);
+                    runtimeDropCacheState.UsesFaction |= DropConditionEvaluator.HasAnyValues(conditions?.Factions);
+                    runtimeDropCacheState.UsesState |= DropConditionEvaluator.HasAnyValues(conditions?.States);
                     runtimeDropCacheState.UsesTimeOfDay |= conditions?.TimeOfDay != null;
-                    runtimeDropCacheState.UsesRequiredEnvironments |= HasConfiguredConditionValues(conditions?.RequiredEnvironments);
-                    runtimeDropCacheState.UsesInsidePlayerBase |= conditions?.InsidePlayerBase.HasValue == true;
+                    runtimeDropCacheState.UsesRequiredEnvironments |= DropConditionEvaluator.HasAnyValues(conditions?.RequiredEnvironments);
                     runtimeDropCacheState.IsCacheable &= !DropConditionEvaluator.HasStaticConditions(conditions);
-                    AddNormalizedConditionValues(conditions?.RequiredGlobalKeys, ref requiredGlobalKeys);
-                    AddNormalizedConditionValues(conditions?.ForbiddenGlobalKeys, ref forbiddenGlobalKeys);
                 }
             }
 
             if (runtimeRules.Count > 0)
             {
                 state.RuntimeRulesByPrefab[prefabName] = runtimeRules;
-                runtimeDropCacheState.RequiredGlobalKeys = requiredGlobalKeys?.ToArray() ?? Array.Empty<string>();
-                runtimeDropCacheState.ForbiddenGlobalKeys = forbiddenGlobalKeys?.ToArray() ?? Array.Empty<string>();
                 state.RuntimeDropCachesByPrefab[prefabName] = runtimeDropCacheState;
             }
 
@@ -1832,11 +1813,6 @@ internal static partial class CharacterDropManager
     private static int ComputeCachedRuntimeDropSignature(Character character, CharacterRuntimeDropCacheState cacheState)
     {
         int signature = 17;
-        if (cacheState.UsesLevel)
-        {
-            signature = CombineCachedRuntimeDropSignature(signature, character.GetLevel());
-        }
-
         if (cacheState.UsesFaction)
         {
             signature = CombineCachedRuntimeDropSignature(signature, (int)character.GetFaction());
@@ -1849,10 +1825,7 @@ internal static partial class CharacterDropManager
             signature = CombineCachedRuntimeDropSignature(signature, monsterAI != null && monsterAI.IsEventCreature());
         }
 
-        if (cacheState.UsesTimeOfDay ||
-            cacheState.UsesRequiredEnvironments ||
-            cacheState.RequiredGlobalKeys.Length > 0 ||
-            cacheState.ForbiddenGlobalKeys.Length > 0)
+        if (cacheState.UsesTimeOfDay || cacheState.UsesRequiredEnvironments)
         {
             CharacterRuntimeContextSnapshot runtimeContext = GetOrCreateRuntimeContextSnapshot();
             if (cacheState.UsesTimeOfDay)
@@ -1864,25 +1837,6 @@ internal static partial class CharacterDropManager
             {
                 signature = CombineCachedRuntimeDropSignature(signature, runtimeContext.EnvironmentName);
             }
-
-            foreach (string key in cacheState.RequiredGlobalKeys)
-            {
-                signature = CombineCachedRuntimeDropSignature(signature, key);
-                signature = CombineCachedRuntimeDropSignature(signature, GetCachedRuntimeDropGlobalKeyState(runtimeContext, key));
-            }
-
-            foreach (string key in cacheState.ForbiddenGlobalKeys)
-            {
-                signature = CombineCachedRuntimeDropSignature(signature, key);
-                signature = CombineCachedRuntimeDropSignature(signature, GetCachedRuntimeDropGlobalKeyState(runtimeContext, key));
-            }
-        }
-
-        if (cacheState.UsesInsidePlayerBase)
-        {
-            bool isInsidePlayerBase =
-                EffectArea.IsPointInsideArea(character.transform.position, EffectArea.Type.PlayerBase) != null;
-            signature = CombineCachedRuntimeDropSignature(signature, isInsidePlayerBase);
         }
 
         return signature;
@@ -1906,18 +1860,6 @@ internal static partial class CharacterDropManager
         return _runtimeContextSnapshot;
     }
 
-    private static bool GetCachedRuntimeDropGlobalKeyState(CharacterRuntimeContextSnapshot runtimeContext, string key)
-    {
-        if (runtimeContext.GlobalKeyStates.TryGetValue(key, out bool value))
-        {
-            return value;
-        }
-
-        value = ZoneSystem.instance != null && ZoneSystem.instance.GetGlobalKey(key);
-        runtimeContext.GlobalKeyStates[key] = value;
-        return value;
-    }
-
     private static int CombineCachedRuntimeDropSignature(int current, bool value)
     {
         unchecked
@@ -1939,44 +1881,6 @@ internal static partial class CharacterDropManager
         unchecked
         {
             return (current * 31) + (value?.GetHashCode() ?? 0);
-        }
-    }
-
-    private static bool HasConfiguredConditionValues(IEnumerable<string>? values)
-    {
-        if (values == null)
-        {
-            return false;
-        }
-
-        foreach (string value in values)
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static void AddNormalizedConditionValues(IEnumerable<string>? values, ref HashSet<string>? destination)
-    {
-        if (values == null)
-        {
-            return;
-        }
-
-        foreach (string value in values)
-        {
-            string normalizedValue = (value ?? "").Trim();
-            if (normalizedValue.Length == 0)
-            {
-                continue;
-            }
-
-            destination ??= new HashSet<string>(StringComparer.Ordinal);
-            destination.Add(normalizedValue);
         }
     }
 
@@ -2461,19 +2365,6 @@ internal static partial class CharacterDropManager
     private static void WarnInvalidEntry(string message)
     {
         InvalidEntryWarnings.Warn(message);
-    }
-
-    private static void LogPartiallyAcceptedLocalConfiguration(int totalEntries, int acceptedEntries, IEnumerable<string> warnings)
-    {
-        int skippedEntries = Math.Max(0, totalEntries - acceptedEntries);
-        DropNSpawnPlugin.DropNSpawnLogger.LogWarning(
-            $"Skipped {skippedEntries.ToString(CultureInfo.InvariantCulture)} invalid character entr{(skippedEntries == 1 ? "y" : "ies")} and kept {acceptedEntries.ToString(CultureInfo.InvariantCulture)} valid entr{(acceptedEntries == 1 ? "y" : "ies")}.");
-        foreach (string warning in warnings
-                     .Where(message => !string.IsNullOrWhiteSpace(message))
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            DropNSpawnPlugin.DropNSpawnLogger.LogWarning(warning);
-        }
     }
 
     private static void LogLocalConfigurationLoaded(int acceptedEntryCount, int loadedFileCount)

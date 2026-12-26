@@ -1327,21 +1327,8 @@ PublishExit:
         WriteStringList(builder, definition.States);
         WriteStringList(builder, definition.Factions);
         WriteStringList(builder, definition.RequiredEnvironments);
-        WriteStringList(builder, definition.RequiredGlobalKeys);
-        WriteStringList(builder, definition.ForbiddenGlobalKeys);
-        WriteOptional(builder, definition.Level, WriteIntRangeDefinition);
-        WriteNullableInt(builder, definition.MinLevel);
-        WriteNullableInt(builder, definition.MaxLevel);
-        WriteOptional(builder, definition.Altitude, WriteFloatRangeDefinition);
-        WriteNullableFloat(builder, definition.MinAltitude);
-        WriteNullableFloat(builder, definition.MaxAltitude);
-        WriteOptional(builder, definition.DistanceFromCenter, WriteFloatRangeDefinition);
-        WriteNullableFloat(builder, definition.MinDistanceFromCenter);
-        WriteNullableFloat(builder, definition.MaxDistanceFromCenter);
         WriteOptional(builder, definition.TimeOfDay, WriteTimeOfDayDefinition);
         WriteNullableBool(builder, definition.InDungeon);
-        WriteNullableBool(builder, definition.InForest);
-        WriteNullableBool(builder, definition.InsidePlayerBase);
     }
 
     private static void WriteIntRangeDefinition(PayloadSignatureBuilder builder, IntRangeDefinition definition)
@@ -1749,21 +1736,8 @@ PublishExit:
         WriteStringList(package, definition.States);
         WriteStringList(package, definition.Factions);
         WriteStringList(package, definition.RequiredEnvironments);
-        WriteStringList(package, definition.RequiredGlobalKeys);
-        WriteStringList(package, definition.ForbiddenGlobalKeys);
-        WriteOptional(package, definition.Level, WriteIntRangeDefinition);
-        WriteNullableInt(package, definition.MinLevel);
-        WriteNullableInt(package, definition.MaxLevel);
-        WriteOptional(package, definition.Altitude, WriteFloatRangeDefinition);
-        WriteNullableFloat(package, definition.MinAltitude);
-        WriteNullableFloat(package, definition.MaxAltitude);
-        WriteOptional(package, definition.DistanceFromCenter, WriteFloatRangeDefinition);
-        WriteNullableFloat(package, definition.MinDistanceFromCenter);
-        WriteNullableFloat(package, definition.MaxDistanceFromCenter);
         WriteOptional(package, definition.TimeOfDay, WriteTimeOfDayDefinition);
         WriteNullableBool(package, definition.InDungeon);
-        WriteNullableBool(package, definition.InForest);
-        WriteNullableBool(package, definition.InsidePlayerBase);
     }
 
     private static ConditionsDefinition ReadConditionsDefinition(ZPackage package)
@@ -1776,21 +1750,8 @@ PublishExit:
             States = ReadStringList(package),
             Factions = ReadStringList(package),
             RequiredEnvironments = ReadStringList(package),
-            RequiredGlobalKeys = ReadStringList(package),
-            ForbiddenGlobalKeys = ReadStringList(package),
-            Level = ReadOptional(package, ReadIntRangeDefinition),
-            MinLevel = ReadNullableInt(package),
-            MaxLevel = ReadNullableInt(package),
-            Altitude = ReadOptional(package, ReadFloatRangeDefinition),
-            MinAltitude = ReadNullableFloat(package),
-            MaxAltitude = ReadNullableFloat(package),
-            DistanceFromCenter = ReadOptional(package, ReadFloatRangeDefinition),
-            MinDistanceFromCenter = ReadNullableFloat(package),
-            MaxDistanceFromCenter = ReadNullableFloat(package),
             TimeOfDay = ReadOptional(package, ReadTimeOfDayDefinition),
-            InDungeon = ReadNullableBool(package),
-            InForest = ReadNullableBool(package),
-            InsidePlayerBase = ReadNullableBool(package)
+            InDungeon = ReadNullableBool(package)
         };
     }
 

@@ -4,6 +4,12 @@ For current setup instructions, use the [mod compatibility guide](compatibility.
 
 Reviewed and patched on 2026-09-24 for DropNSpawn 1.3.14 and the existing Valheim 1.0.15 target. This is a DNS compatibility boundary, not an EWD fork or a game-version upgrade. Legacy standalone Expand World Spawns / Expand World Events installations are outside this change's supported/tested scope.
 
+## Current event lookup and save hooks (EWD 1.86–1.87)
+
+`Api.GetCurrentRandomEvent(Vector3)` no longer checks `DataEvents` in EWD 1.87. DNS validates the common `MultipleEvents` branch and native fallback before installing a dedicated prefix, without checking a version number. In either DNS multiple-event mode, the host or dedicated server returns the nearest active event by horizontal distance, or null if none is active. Remote clients and Vanilla mode use the native current event.
+
+EWD's `Event.SavedEvents` hooks on `PersistentEventSystem.PrepareSave` and `Load` belong to its multiple-event scheduler, not to its separate persistent-event definitions. The existing ownership handoff suppresses those hooks and restores their registrations if installation fails. This does not add DNS save data or migrate EWD events.
+
 ## Blueprint object relocation (EWD 1.81)
 
 EWD moved its spawn object from `ExpandWorldData.Data.BlueprintObject` to `Data.BlueprintObject`. DNS now takes the payload type from the public seven-argument `BPO` overload used by EWD's spawn loader, rather than guessing its namespace. The constructor and `Chance` field must still match. Missing or ambiguous spawn APIs fail during dependency detection, before DNS installs patches. No YAML changes are required.
@@ -93,7 +99,7 @@ Release 1.3.15 validation:
 
 `ExpandWorldDataCompatibility` is one integration file rather than a general ownership framework. It keeps reflection/patch contracts together; it adds one startup navigation point but avoids spreading EWD-version details across domain managers. There is no added per-frame reflection, polling or scene search.
 
-EWD Awake precedes DNS Awake. Tiny feature-getter detours can miss already-inlined callers, so the integration rewrites the boolean feature reads in the two EWD patcher consumers, the current-event API, and drop conversion. EWD's own disable paths then remove only its overlapping patches and update its patch-state flags. World and common data patches are not removed. Manager prefixes also block direct/reload/sync application independently of patch order.
+EWD Awake precedes DNS Awake. Tiny feature-getter detours can miss already-inlined callers, so DNS patches the legacy patcher consumers or the newer shared patch registry. The current-event API and drop conversion have separate handlers. EWD's own disable paths remove only its overlapping patches and update its patch-state flags. World and common data patches are not removed. Manager prefixes also block direct/reload/sync application independently of patch order.
 
 The original EWD 1.73 patcher does not include AltBiome rows in its custom-spawn activation scan. The integration transfers prepared metadata from EWD's strong dictionaries to the existing DNS weak-key payload path. This reuses DNS's spawn hooks without adding per-spawn reflection or duplicate object creation. Old heightmaps retain valid old-row payloads until regeneration; discarded rows are collectible.
 

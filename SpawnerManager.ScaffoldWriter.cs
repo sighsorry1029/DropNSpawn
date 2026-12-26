@@ -130,8 +130,6 @@ internal static partial class SpawnerManager
     private static void AppendScaffoldConditionsBlock(StringBuilder builder, int indent, bool includeSpawnAreaOnlyFields)
     {
         AppendScaffoldLine(builder, indent, "conditions:");
-        AppendScaffoldLine(builder, indent + 1, "altitude: null");
-        AppendScaffoldLine(builder, indent + 1, "distanceFromCenter: null");
         AppendScaffoldLine(builder, indent + 1, "biomes: []");
         if (includeSpawnAreaOnlyFields)
         {
@@ -139,19 +137,7 @@ internal static partial class SpawnerManager
         }
 
         AppendScaffoldLine(builder, indent + 1, "requiredEnvironments: []");
-        if (includeSpawnAreaOnlyFields)
-        {
-            AppendScaffoldLine(builder, indent + 1, "requiredGlobalKeys: []");
-            AppendScaffoldLine(builder, indent + 1, "forbiddenGlobalKeys: []");
-        }
-
-        AppendScaffoldLine(builder, indent + 1, "inForest: null");
         AppendScaffoldLine(builder, indent + 1, "inDungeon: null");
-        if (includeSpawnAreaOnlyFields)
-        {
-            AppendScaffoldLine(builder, indent + 1, "insidePlayerBase: null");
-        }
-
     }
 
     private static void AppendScaffoldStringLine(StringBuilder builder, int indent, string key, string? value)

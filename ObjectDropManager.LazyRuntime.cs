@@ -499,7 +499,7 @@ internal static partial class ObjectDropManager
             return false;
         }
 
-        int runtimeSignature = ComputeCachedEventDropTableRuntimeSignature(gameObject, cacheState);
+        int runtimeSignature = ComputeCachedEventDropTableRuntimeSignature(cacheState);
         if (cacheState.HasCachedResolution &&
             cacheState.LastRuntimeSignature == runtimeSignature)
         {
@@ -534,9 +534,6 @@ internal static partial class ObjectDropManager
         Func<CompiledObjectDropRule, CompiledDropTablePayload?> payloadSelector)
     {
         List<CompiledObjectDropRule> relevantRules = new();
-        HashSet<string>? requiredGlobalKeys = null;
-        HashSet<string>? forbiddenGlobalKeys = null;
-
         foreach (CompiledObjectDropRule compiledRule in compiledRules)
         {
             if (payloadSelector(compiledRule) == null)
@@ -548,71 +545,17 @@ internal static partial class ObjectDropManager
             relevantRules.Add(compiledRule);
 
             ConditionsDefinition? conditions = compiledRule.Entry.Conditions;
-            if (!DropConditionEvaluator.HasDynamicConditions(conditions))
-            {
-                continue;
-            }
-
             cacheState.UsesTimeOfDay |= conditions?.TimeOfDay != null;
-            cacheState.UsesRequiredEnvironments |= HasConfiguredConditionValues(conditions?.RequiredEnvironments);
-            cacheState.UsesInsidePlayerBase |= conditions?.InsidePlayerBase.HasValue == true;
-            AddNormalizedConditionValues(conditions?.RequiredGlobalKeys, ref requiredGlobalKeys);
-            AddNormalizedConditionValues(conditions?.ForbiddenGlobalKeys, ref forbiddenGlobalKeys);
+            cacheState.UsesRequiredEnvironments |= DropConditionEvaluator.HasAnyValues(conditions?.RequiredEnvironments);
         }
 
         cacheState.RelevantRules = relevantRules.ToArray();
-        cacheState.RequiredGlobalKeys = requiredGlobalKeys?.ToArray() ?? Array.Empty<string>();
-        cacheState.ForbiddenGlobalKeys = forbiddenGlobalKeys?.ToArray() ?? Array.Empty<string>();
         cacheState.IsInitialized = true;
     }
 
-    private static bool HasConfiguredConditionValues(IEnumerable<string>? values)
+    private static int ComputeCachedEventDropTableRuntimeSignature(CachedEventDropTableState cacheState)
     {
-        if (values == null)
-        {
-            return false;
-        }
-
-        foreach (string value in values)
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static void AddNormalizedConditionValues(IEnumerable<string>? values, ref HashSet<string>? destination)
-    {
-        if (values == null)
-        {
-            return;
-        }
-
-        foreach (string value in values)
-        {
-            string normalizedValue = (value ?? "").Trim();
-            if (normalizedValue.Length == 0)
-            {
-                continue;
-            }
-
-            destination ??= new HashSet<string>(StringComparer.Ordinal);
-            destination.Add(normalizedValue);
-        }
-    }
-
-    private static int ComputeCachedEventDropTableRuntimeSignature(
-        GameObject gameObject,
-        CachedEventDropTableState cacheState)
-    {
-        if (!cacheState.UsesTimeOfDay &&
-            !cacheState.UsesRequiredEnvironments &&
-            !cacheState.UsesInsidePlayerBase &&
-            cacheState.RequiredGlobalKeys.Length == 0 &&
-            cacheState.ForbiddenGlobalKeys.Length == 0)
+        if (!cacheState.UsesTimeOfDay && !cacheState.UsesRequiredEnvironments)
         {
             return 0;
         }
@@ -629,59 +572,7 @@ internal static partial class ObjectDropManager
             signature = CombineCachedEventDropRuntimeSignature(signature, runtimeContext.EnvironmentName);
         }
 
-        if (cacheState.UsesInsidePlayerBase)
-        {
-            signature = CombineCachedEventDropRuntimeSignature(signature, GetCachedEventInsidePlayerBaseState(gameObject, cacheState));
-        }
-
-        foreach (string key in cacheState.RequiredGlobalKeys)
-        {
-            signature = CombineCachedEventDropRuntimeSignature(signature, key);
-            signature = CombineCachedEventDropRuntimeSignature(signature, GetCachedEventGlobalKeyState(runtimeContext, key));
-        }
-
-        foreach (string key in cacheState.ForbiddenGlobalKeys)
-        {
-            signature = CombineCachedEventDropRuntimeSignature(signature, key);
-            signature = CombineCachedEventDropRuntimeSignature(signature, GetCachedEventGlobalKeyState(runtimeContext, key));
-        }
-
         return signature;
-    }
-
-    private static bool GetCachedEventInsidePlayerBaseState(
-        GameObject gameObject,
-        CachedEventDropTableState cacheState)
-    {
-        float now = Time.realtimeSinceStartup;
-        if (now - cacheState.LastInsidePlayerBaseSampleTime >= 0.5f)
-        {
-            cacheState.IsInsidePlayerBase =
-                EffectArea.IsPointInsideArea(gameObject.transform.position, EffectArea.Type.PlayerBase) != null;
-            cacheState.LastInsidePlayerBaseSampleTime = now;
-        }
-
-        return cacheState.IsInsidePlayerBase;
-    }
-
-    private static bool GetCachedEventGlobalKeyState(EventDropRuntimeContextSnapshot runtimeContext, string key)
-    {
-        if (runtimeContext.GlobalKeyStates.TryGetValue(key, out bool value))
-        {
-            return value;
-        }
-
-        value = ZoneSystem.instance != null && ZoneSystem.instance.GetGlobalKey(key);
-        runtimeContext.GlobalKeyStates[key] = value;
-        return value;
-    }
-
-    private static int CombineCachedEventDropRuntimeSignature(int current, bool value)
-    {
-        unchecked
-        {
-            return (current * 31) + (value ? 1 : 0);
-        }
     }
 
     private static int CombineCachedEventDropRuntimeSignature(int current, int value)

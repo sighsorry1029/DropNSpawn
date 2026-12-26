@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
+using YamlDotNet.RepresentationModel;
 
 namespace DropNSpawn;
 
@@ -26,6 +29,30 @@ internal static class ConfigurationLoadSupport
 
         internal List<TEntry> Configuration { get; }
         internal List<string> Warnings { get; }
+    }
+
+    internal static string SerializeConditionedEntry(YamlMappingNode entry)
+    {
+        // Older full templates emitted these empty lists. Leave any other value for
+        // strict deserialization to reject the entire entry, never just its filter.
+        if (entry.Children.TryGetValue("conditions", out YamlNode? node) && node is YamlMappingNode conditions)
+        {
+            RemoveEmptyList("requiredGlobalKeys");
+            RemoveEmptyList("forbiddenGlobalKeys");
+
+            void RemoveEmptyList(string key)
+            {
+                if (conditions.Children.TryGetValue(key, out YamlNode? value) && value is YamlSequenceNode { Children.Count: 0 })
+                {
+                    conditions.Children.Remove(key);
+                }
+            }
+        }
+
+        YamlStream stream = new(new YamlDocument(entry));
+        using StringWriter writer = new(CultureInfo.InvariantCulture);
+        stream.Save(writer, assignAnchors: false);
+        return writer.ToString();
     }
 
     internal static List<LocalYamlDocument> ReadLocalYamlDocuments(IEnumerable<string> paths)
@@ -75,6 +102,23 @@ internal static class ConfigurationLoadSupport
         }
 
         return payload.ToString();
+    }
+
+    internal static void LogEntryWarnings(string domain, int parsed, int accepted, IEnumerable<string> warnings)
+    {
+        // Parse failures never enter the parsed count. Only summarize later validation losses.
+        if (parsed > accepted)
+        {
+            DropNSpawnPlugin.DropNSpawnLogger.LogWarning(
+                $"Skipped {parsed - accepted} of {parsed} parsed {domain} entries during validation.");
+        }
+
+        foreach (string warning in warnings
+                     .Where(message => !string.IsNullOrWhiteSpace(message))
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            DropNSpawnPlugin.DropNSpawnLogger.LogWarning(warning);
+        }
     }
 
     internal static LocalLoadResult<TEntry> ParseLocalConfigurationDocuments<TEntry>(

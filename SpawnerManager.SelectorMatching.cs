@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 namespace DropNSpawn;
@@ -14,12 +13,12 @@ internal static partial class SpawnerManager
             return false;
         }
 
-        if (!string.Equals(entryCache.ConfigPrefabName, configPrefabName, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(entryCache.Template.ConfigPrefabName, configPrefabName, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        if (!entryCache.UsesLocationSelector)
+        if (!entryCache.Template.UsesLocationSelector)
         {
             return true;
         }
@@ -36,7 +35,7 @@ internal static partial class SpawnerManager
         }
 
         return string.Equals(
-            entryCache.ResolvedLocationKey,
+            entryCache.Template.ResolvedLocationKey,
             BuildSelectorLocationCacheKey(gameObject),
             StringComparison.OrdinalIgnoreCase);
     }
@@ -54,97 +53,27 @@ internal static partial class SpawnerManager
         return normalized.Length > 0 ? normalized : UnresolvedSelectorLocationCacheKey;
     }
 
-    private static void AccumulateRuntimeConditionUsage(MatchingEntryCache cache, ConditionsDefinition? conditions)
-    {
-        if (conditions == null)
-        {
-            return;
-        }
-
-        AccumulateRuntimeConditionUsage(
-            cache.MutableRuntimeRequiredGlobalKeys,
-            cache.MutableRuntimeForbiddenGlobalKeys,
-            conditions,
-            out bool usesTimeOfDay,
-            out bool usesRequiredEnvironments,
-            out bool usesInsidePlayerBase);
-        cache.UsesTimeOfDay |= usesTimeOfDay;
-        cache.UsesRequiredEnvironments |= usesRequiredEnvironments;
-        cache.UsesInsidePlayerBase |= usesInsidePlayerBase;
-    }
-
-    private static void AccumulateRuntimeConditionUsage(
-        List<string> runtimeRequiredGlobalKeys,
-        List<string> runtimeForbiddenGlobalKeys,
-        ConditionsDefinition? conditions,
-        out bool usesTimeOfDay,
-        out bool usesRequiredEnvironments,
-        out bool usesInsidePlayerBase)
-    {
-        usesTimeOfDay = false;
-        usesRequiredEnvironments = false;
-        usesInsidePlayerBase = false;
-        if (conditions == null)
-        {
-            return;
-        }
-
-        usesTimeOfDay = conditions.TimeOfDay != null;
-        usesRequiredEnvironments = HasConfiguredValues(conditions.RequiredEnvironments);
-        usesInsidePlayerBase = conditions.InsidePlayerBase.HasValue;
-        AddNormalizedConditionValues(runtimeRequiredGlobalKeys, conditions.RequiredGlobalKeys);
-        AddNormalizedConditionValues(runtimeForbiddenGlobalKeys, conditions.ForbiddenGlobalKeys);
-    }
-
-    private static bool HasConfiguredValues(List<string>? values)
-    {
-        return values != null && values.Any(value => !string.IsNullOrWhiteSpace(value));
-    }
-
-    private static void AddNormalizedConditionValues(List<string> target, List<string>? values)
-    {
-        if (values == null)
-        {
-            return;
-        }
-
-        foreach (string value in values)
-        {
-            string normalized = (value ?? "").Trim();
-            if (normalized.Length == 0 || target.Contains(normalized, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            target.Add(normalized);
-        }
-    }
-
     private static bool HasRuntimeEntryConditions(SpawnerRuntimeEntry? entry)
     {
         return entry != null && DropConditionEvaluator.HasConditions(entry.Conditions);
     }
 
-    private static bool TrySelectWinningSpawnerEntryForRuntime(
-        GameObject gameObject,
+    private static SpawnerRuntimeEntry? SelectWinningSpawnerEntryForRuntime(
         MatchingEntryCache entryCache,
-        bool forSpawnArea,
         RuntimeContextSnapshot runtimeContext,
-        LocalRuntimeState localRuntimeState,
-        int runtimeSignature,
-        out SpawnerRuntimeEntry? winningEntry)
+        int runtimeSignature)
     {
-        if (entryCache.WinningEntriesByRuntimeSignature.TryGetValue(runtimeSignature, out winningEntry))
+        if (entryCache.WinningEntriesByRuntimeSignature.TryGetValue(runtimeSignature, out SpawnerRuntimeEntry? winningEntry))
         {
-            return winningEntry != null;
+            return winningEntry;
         }
 
-        winningEntry = null;
         int winningSpecificity = -1;
         foreach (SpawnerRuntimeEntry entry in entryCache.Entries)
         {
             if (entry.RuntimeReconcile &&
-                !AreRuntimeSpawnerConditionsSatisfied(gameObject, entry.Conditions, runtimeContext, localRuntimeState))
+                !DropConditionEvaluator.AreDynamicConditionsSatisfied(
+                    entry.Conditions, runtimeContext.TimeOfDayPhaseMarker, runtimeContext.EnvironmentName))
             {
                 continue;
             }
@@ -165,7 +94,7 @@ internal static partial class SpawnerManager
         }
 
         entryCache.WinningEntriesByRuntimeSignature[runtimeSignature] = winningEntry;
-        return winningEntry != null;
+        return winningEntry;
     }
 
     private static bool TrySelectWinningSpawnerEntry(

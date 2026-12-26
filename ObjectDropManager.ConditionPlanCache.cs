@@ -51,21 +51,14 @@ internal static partial class ObjectDropManager
             _staticConditionContexts.Remove(instanceId);
         }
 
-        public bool TryGetStaticConditionContext(int instanceId, Vector3 position, out StaticConditionContextSnapshot snapshot)
+        public StaticConditionContextSnapshot GetOrCreateStaticConditionContext(int instanceId, Vector3 position)
         {
-            if (_staticConditionContexts.TryGetValue(instanceId, out snapshot) &&
-                snapshot.Position == position)
+            if (!_staticConditionContexts.TryGetValue(instanceId, out var snapshot) || snapshot.Position != position)
             {
-                return true;
+                snapshot = new StaticConditionContextSnapshot { Position = position };
+                _staticConditionContexts[instanceId] = snapshot;
             }
 
-            snapshot = null!;
-            return false;
-        }
-
-        public StaticConditionContextSnapshot StoreStaticConditionContext(int instanceId, StaticConditionContextSnapshot snapshot)
-        {
-            _staticConditionContexts[instanceId] = snapshot;
             return snapshot;
         }
 
@@ -108,27 +101,9 @@ internal static partial class ObjectDropManager
     private sealed class StaticConditionContextSnapshot
     {
         public Vector3 Position { get; set; }
-        public string ResolvedLocationName { get; set; } = "";
-        public Heightmap.Biome Biome { get; set; }
-        public bool InDungeon { get; set; }
-    }
-
-    private static bool CanUseGroupConditionalApplyPlan(ConditionsDefinition? conditions)
-    {
-        if (!DropConditionEvaluator.HasConditions(conditions))
-        {
-            return true;
-        }
-
-        return conditions != null &&
-               !DropConditionEvaluator.HasDynamicConditions(conditions) &&
-               !conditions.InForest.HasValue &&
-               conditions.DistanceFromCenter?.HasValues() != true &&
-               !conditions.MinDistanceFromCenter.HasValue &&
-               !conditions.MaxDistanceFromCenter.HasValue &&
-               conditions.Altitude?.HasValues() != true &&
-               !conditions.MinAltitude.HasValue &&
-               !conditions.MaxAltitude.HasValue;
+        public string? ResolvedLocationName { get; set; }
+        public Heightmap.Biome? Biome { get; set; }
+        public bool? InDungeon { get; set; }
     }
 
     private static bool TryGetGroupConditionalApplyPlan(
@@ -149,7 +124,7 @@ internal static partial class ObjectDropManager
         bool usesInDungeon = false;
         foreach (PrefabConfigurationEntry entry in entries)
         {
-            if (!CanUseGroupConditionalApplyPlan(entry.Conditions))
+            if (DropConditionEvaluator.HasDynamicConditions(entry.Conditions))
             {
                 continue;
             }
@@ -183,14 +158,13 @@ internal static partial class ObjectDropManager
         GroupConditionalApplyPlan builtPlan = new();
         foreach (PrefabConfigurationEntry entry in entries)
         {
-            if (!CanUseGroupConditionalApplyPlan(entry.Conditions))
+            if (DropConditionEvaluator.HasDynamicConditions(entry.Conditions))
             {
                 continue;
             }
 
             builtPlan.EligibleEntries.Add(entry);
-            if (!DropConditionEvaluator.HasConditions(entry.Conditions) ||
-                DropConditionEvaluator.AreStaticConditionsSatisfied(gameObject, entry.Conditions, resolvedLocationName))
+            if (DropConditionEvaluator.AreStaticConditionsSatisfied(gameObject, entry.Conditions, resolvedLocationName))
             {
                 builtPlan.MatchingEntries.Add(entry);
             }
@@ -225,34 +199,13 @@ internal static partial class ObjectDropManager
         bool usesBiome,
         bool usesInDungeon)
     {
-        int instanceId = gameObject.GetInstanceID();
         Vector3 position = gameObject.transform.position;
-        if (ConditionPlanCacheState.TryGetStaticConditionContext(instanceId, position, out StaticConditionContextSnapshot snapshot))
-        {
-            return snapshot;
-        }
+        var snapshot = ConditionPlanCacheState.GetOrCreateStaticConditionContext(gameObject.GetInstanceID(), position);
 
-        snapshot = new StaticConditionContextSnapshot
-        {
-            Position = position
-        };
-
-        if (usesLocation)
-        {
-            snapshot.ResolvedLocationName = DropConditionEvaluator.GetResolvedLocationNameForConditions(gameObject) ?? "";
-        }
-
-        if (usesBiome)
-        {
-            snapshot.Biome = WorldGenerator.instance?.GetBiome(position) ?? Heightmap.FindBiome(position);
-        }
-
-        if (usesInDungeon)
-        {
-            snapshot.InDungeon = Character.InInterior(position);
-        }
-
-        return ConditionPlanCacheState.StoreStaticConditionContext(instanceId, snapshot);
+        if (usesLocation) snapshot.ResolvedLocationName ??= DropConditionEvaluator.GetResolvedLocationNameForConditions(gameObject) ?? "";
+        if (usesBiome) snapshot.Biome ??= WorldGenerator.instance?.GetBiome(position) ?? Heightmap.FindBiome(position);
+        if (usesInDungeon) snapshot.InDungeon ??= Character.InInterior(position);
+        return snapshot;
     }
 
     private static string BuildGroupConditionalApplyPlanCacheKey(
@@ -274,13 +227,13 @@ internal static partial class ObjectDropManager
         if (usesBiome)
         {
             builder.Append("|bio:");
-            builder.Append((int)conditionContext.Biome);
+            builder.Append((int)conditionContext.Biome!.Value);
         }
 
         if (usesInDungeon)
         {
             builder.Append("|dgn:");
-            builder.Append(conditionContext.InDungeon ? '1' : '0');
+            builder.Append(conditionContext.InDungeon!.Value ? '1' : '0');
         }
 
         return builder.ToString();

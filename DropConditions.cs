@@ -9,67 +9,28 @@ namespace DropNSpawn;
 internal sealed class ConditionsDefinition
 {
     [YamlMember(Order = 1)]
-    public IntRangeDefinition? Level { get; set; }
-
-    [YamlMember(Order = 2)]
-    public FloatRangeDefinition? Altitude { get; set; }
-
-    [YamlIgnore]
-    public int? MinLevel { get; set; }
-
-    [YamlIgnore]
-    public int? MaxLevel { get; set; }
-
-    [YamlIgnore]
-    public float? MinAltitude { get; set; }
-
-    [YamlIgnore]
-    public float? MaxAltitude { get; set; }
-
-    [YamlMember(Order = 3)]
-    public FloatRangeDefinition? DistanceFromCenter { get; set; }
-
-    [YamlIgnore]
-    public float? MinDistanceFromCenter { get; set; }
-
-    [YamlIgnore]
-    public float? MaxDistanceFromCenter { get; set; }
-
-    [YamlMember(Order = 4)]
     public List<string>? Biomes { get; set; }
 
     [YamlIgnore]
     public Heightmap.Biome? ResolvedBiomeMask { get; set; }
 
-    [YamlMember(Order = 5)]
+    [YamlMember(Order = 2)]
     public List<string>? Locations { get; set; }
 
-    [YamlMember(Order = 6)]
+    [YamlMember(Order = 3)]
     public TimeOfDayDefinition? TimeOfDay { get; set; }
 
-    [YamlMember(Order = 7)]
+    [YamlMember(Order = 4)]
     public List<string>? RequiredEnvironments { get; set; }
 
-    [YamlMember(Order = 8)]
-    public List<string>? RequiredGlobalKeys { get; set; }
-
-    [YamlMember(Order = 9)]
-    public List<string>? ForbiddenGlobalKeys { get; set; }
-
-    [YamlMember(Order = 10)]
+    [YamlMember(Order = 5)]
     public List<string>? States { get; set; }
 
-    [YamlMember(Order = 11)]
+    [YamlMember(Order = 6)]
     public List<string>? Factions { get; set; }
 
-    [YamlMember(Order = 12)]
-    public bool? InForest { get; set; }
-
-    [YamlMember(Order = 13)]
+    [YamlMember(Order = 7)]
     public bool? InDungeon { get; set; }
-
-    [YamlMember(Order = 14)]
-    public bool? InsidePlayerBase { get; set; }
 }
 
 internal static class DropConditionEvaluator
@@ -105,11 +66,8 @@ internal static class DropConditionEvaluator
     internal static bool HasDynamicConditions(ConditionsDefinition? conditions)
     {
         return conditions != null &&
-               (HasAnyValues(conditions.RequiredGlobalKeys) ||
-                HasAnyValues(conditions.ForbiddenGlobalKeys) ||
-                conditions.TimeOfDay != null ||
-                HasAnyValues(conditions.RequiredEnvironments) ||
-                conditions.InsidePlayerBase.HasValue);
+               (conditions.TimeOfDay != null ||
+                HasAnyValues(conditions.RequiredEnvironments));
     }
 
     internal static bool HasStaticConditions(ConditionsDefinition? conditions)
@@ -118,111 +76,26 @@ internal static class DropConditionEvaluator
                (conditions.ResolvedBiomeMask.HasValue ||
                 HasAnyValues(conditions.Biomes) ||
                 HasAnyValues(conditions.Locations) ||
-                conditions.InDungeon.HasValue ||
-                conditions.InForest.HasValue ||
-                conditions.DistanceFromCenter?.HasValues() == true ||
-                conditions.MinDistanceFromCenter.HasValue ||
-                conditions.MaxDistanceFromCenter.HasValue ||
-                conditions.Altitude?.HasValues() == true ||
-                conditions.MinAltitude.HasValue ||
-                conditions.MaxAltitude.HasValue);
+                conditions.InDungeon.HasValue);
     }
 
     internal static bool HasCharacterConditions(ConditionsDefinition? conditions)
     {
         return HasConditions(conditions) ||
-               (conditions != null &&
-                (conditions.Level?.HasValues() == true ||
-                 conditions.MinLevel.HasValue ||
-                 conditions.MaxLevel.HasValue ||
-                 HasAnyValues(conditions.States) ||
-                 HasAnyValues(conditions.Factions)));
+               HasAnyValues(conditions?.States) || HasAnyValues(conditions?.Factions);
     }
 
     internal static bool AreSatisfied(GameObject gameObject, ConditionsDefinition? conditions)
     {
-        return AreSatisfied(gameObject, conditions, (string?)null);
-    }
+        if (conditions == null) return true;
+        if (!AreStaticConditionsSatisfied(gameObject, conditions)) return false;
 
-    internal static bool AreSatisfied(GameObject gameObject, ConditionsDefinition? conditions, string? resolvedLocationName)
-    {
-        if (!HasConditions(conditions))
-        {
-            return true;
-        }
-
-        ConditionsDefinition activeConditions = conditions!;
-        Vector3 position = gameObject.transform.position;
-
-        if (HasBiomeCondition(activeConditions))
-        {
-            Heightmap.Biome currentBiome = WorldGenerator.instance?.GetBiome(position) ?? Heightmap.FindBiome(position);
-            if (!MatchesBiomeCondition(currentBiome, activeConditions))
-            {
-                return false;
-            }
-        }
-
-        if (HasAnyValues(activeConditions.RequiredGlobalKeys))
-        {
-            if (ZoneSystem.instance == null)
-            {
-                return false;
-            }
-
-            foreach (string key in activeConditions.RequiredGlobalKeys!)
-            {
-                string trimmedKey = (key ?? "").Trim();
-                if (trimmedKey.Length == 0)
-                {
-                    continue;
-                }
-
-                if (!ZoneSystem.instance.GetGlobalKey(trimmedKey))
-                {
-                    return false;
-                }
-            }
-        }
-
-        if (HasAnyValues(activeConditions.ForbiddenGlobalKeys) && ZoneSystem.instance != null)
-        {
-            foreach (string key in activeConditions.ForbiddenGlobalKeys!)
-            {
-                string trimmedKey = (key ?? "").Trim();
-                if (trimmedKey.Length == 0)
-                {
-                    continue;
-                }
-
-                if (ZoneSystem.instance.GetGlobalKey(trimmedKey))
-                {
-                    return false;
-                }
-            }
-        }
-
-        if (HasAnyValues(activeConditions.Locations))
-        {
-            string? currentLocation = ResolveLocationName(gameObject, position, resolvedLocationName);
-            if (string.IsNullOrWhiteSpace(currentLocation))
-            {
-                return false;
-            }
-
-            string resolvedLocation = currentLocation!;
-            if (!activeConditions.Locations!.Any(name => MatchesName(resolvedLocation, name)))
-            {
-                return false;
-            }
-        }
-
-        if (activeConditions.TimeOfDay != null && !MatchesTimeOfDay(activeConditions.TimeOfDay))
+        if (conditions.TimeOfDay != null && !MatchesTimeOfDay(conditions.TimeOfDay))
         {
             return false;
         }
 
-        if (HasAnyValues(activeConditions.RequiredEnvironments))
+        if (HasAnyValues(conditions.RequiredEnvironments))
         {
             string? currentEnvironment = EnvMan.instance?.GetCurrentEnvironment()?.m_name;
             if (string.IsNullOrWhiteSpace(currentEnvironment))
@@ -231,59 +104,7 @@ internal static class DropConditionEvaluator
             }
 
             string resolvedEnvironment = currentEnvironment!;
-            if (!activeConditions.RequiredEnvironments!.Any(name => MatchesName(resolvedEnvironment, name)))
-            {
-                return false;
-            }
-        }
-
-        if (activeConditions.InDungeon.HasValue)
-        {
-            bool isInDungeon = Character.InInterior(position);
-            if (isInDungeon != activeConditions.InDungeon.Value)
-            {
-                return false;
-            }
-        }
-
-        if (activeConditions.InForest.HasValue)
-        {
-            bool isInForest = WorldGenerator.InForest(position);
-            if (isInForest != activeConditions.InForest.Value)
-            {
-                return false;
-            }
-        }
-
-        float distanceFromCenter = new Vector2(position.x, position.z).magnitude;
-        float? minDistanceFromCenter = RangeFormatting.GetMin(activeConditions.DistanceFromCenter, activeConditions.MinDistanceFromCenter);
-        float? maxDistanceFromCenter = RangeFormatting.GetMax(activeConditions.DistanceFromCenter, activeConditions.MinDistanceFromCenter, activeConditions.MaxDistanceFromCenter);
-        if (minDistanceFromCenter.HasValue && distanceFromCenter < minDistanceFromCenter.Value)
-        {
-            return false;
-        }
-
-        if (maxDistanceFromCenter.HasValue && distanceFromCenter > maxDistanceFromCenter.Value)
-        {
-            return false;
-        }
-
-        float? minAltitude = RangeFormatting.GetMin(activeConditions.Altitude, activeConditions.MinAltitude);
-        float? maxAltitude = RangeFormatting.GetMax(activeConditions.Altitude, activeConditions.MinAltitude, activeConditions.MaxAltitude);
-        if (minAltitude.HasValue && position.y < minAltitude.Value)
-        {
-            return false;
-        }
-
-        if (maxAltitude.HasValue && position.y > maxAltitude.Value)
-        {
-            return false;
-        }
-
-        if (activeConditions.InsidePlayerBase.HasValue)
-        {
-            bool isInsidePlayerBase = EffectArea.IsPointInsideArea(position, EffectArea.Type.PlayerBase) != null;
-            if (isInsidePlayerBase != activeConditions.InsidePlayerBase.Value)
+            if (!conditions.RequiredEnvironments!.Any(name => MatchesName(resolvedEnvironment, name)))
             {
                 return false;
             }
@@ -335,40 +156,6 @@ internal static class DropConditionEvaluator
             }
         }
 
-        if (activeConditions.InForest.HasValue)
-        {
-            bool isInForest = WorldGenerator.InForest(position);
-            if (isInForest != activeConditions.InForest.Value)
-            {
-                return false;
-            }
-        }
-
-        float distanceFromCenter = new Vector2(position.x, position.z).magnitude;
-        float? minDistanceFromCenter = RangeFormatting.GetMin(activeConditions.DistanceFromCenter, activeConditions.MinDistanceFromCenter);
-        float? maxDistanceFromCenter = RangeFormatting.GetMax(activeConditions.DistanceFromCenter, activeConditions.MinDistanceFromCenter, activeConditions.MaxDistanceFromCenter);
-        if (minDistanceFromCenter.HasValue && distanceFromCenter < minDistanceFromCenter.Value)
-        {
-            return false;
-        }
-
-        if (maxDistanceFromCenter.HasValue && distanceFromCenter > maxDistanceFromCenter.Value)
-        {
-            return false;
-        }
-
-        float? minAltitude = RangeFormatting.GetMin(activeConditions.Altitude, activeConditions.MinAltitude);
-        float? maxAltitude = RangeFormatting.GetMax(activeConditions.Altitude, activeConditions.MinAltitude, activeConditions.MaxAltitude);
-        if (minAltitude.HasValue && position.y < minAltitude.Value)
-        {
-            return false;
-        }
-
-        if (maxAltitude.HasValue && position.y > maxAltitude.Value)
-        {
-            return false;
-        }
-
         return true;
     }
 
@@ -385,47 +172,11 @@ internal static class DropConditionEvaluator
     internal static bool AreDynamicConditionsSatisfied(
         ConditionsDefinition? conditions,
         int timeOfDayPhaseMarker,
-        string? environmentName,
-        bool isInsidePlayerBase,
-        Func<string, bool> getGlobalKeyState)
+        string? environmentName)
     {
-        if (!HasDynamicConditions(conditions))
+        if (conditions == null)
         {
             return true;
-        }
-
-        if (HasAnyValues(conditions!.RequiredGlobalKeys))
-        {
-            foreach (string key in conditions.RequiredGlobalKeys!)
-            {
-                string trimmedKey = (key ?? "").Trim();
-                if (trimmedKey.Length == 0)
-                {
-                    continue;
-                }
-
-                if (!getGlobalKeyState(trimmedKey))
-                {
-                    return false;
-                }
-            }
-        }
-
-        if (HasAnyValues(conditions.ForbiddenGlobalKeys))
-        {
-            foreach (string key in conditions.ForbiddenGlobalKeys!)
-            {
-                string trimmedKey = (key ?? "").Trim();
-                if (trimmedKey.Length == 0)
-                {
-                    continue;
-                }
-
-                if (getGlobalKeyState(trimmedKey))
-                {
-                    return false;
-                }
-            }
         }
 
         if (conditions.TimeOfDay != null && !MatchesTimeOfDay(conditions.TimeOfDay, timeOfDayPhaseMarker))
@@ -441,12 +192,6 @@ internal static class DropConditionEvaluator
             {
                 return false;
             }
-        }
-
-        if (conditions.InsidePlayerBase.HasValue &&
-            isInsidePlayerBase != conditions.InsidePlayerBase.Value)
-        {
-            return false;
         }
 
         return true;
@@ -470,18 +215,6 @@ internal static class DropConditionEvaluator
         }
 
         ConditionsDefinition activeConditions = conditions!;
-        int? minLevel = RangeFormatting.GetMin(activeConditions.Level, activeConditions.MinLevel);
-        int? maxLevel = RangeFormatting.GetMax(activeConditions.Level, activeConditions.MinLevel, activeConditions.MaxLevel);
-        if (minLevel.HasValue && character.GetLevel() < minLevel.Value)
-        {
-            return false;
-        }
-
-        if (maxLevel.HasValue && character.GetLevel() > maxLevel.Value)
-        {
-            return false;
-        }
-
         if (HasAnyValues(activeConditions.Factions))
         {
             Character.Faction currentFaction = character.GetFaction();
@@ -502,7 +235,7 @@ internal static class DropConditionEvaluator
         return true;
     }
 
-    private static bool HasAnyValues(List<string>? values)
+    internal static bool HasAnyValues(List<string>? values)
     {
         return values != null && values.Any(value => !string.IsNullOrWhiteSpace(value));
     }

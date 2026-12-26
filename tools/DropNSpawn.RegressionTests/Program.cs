@@ -17,7 +17,7 @@ internal static partial class Program
     {
         ("Object", "PrefabConfigurationEntry", """
         {"Prefab":"TestObject","RuleId":"object-rule","SourcePath":"local.yml","SourceLine":12,
-         "Conditions":{"Biomes":["Meadows"],"ResolvedBiomeMask":1,"Level":{"Min":1,"Max":3}},
+         "Conditions":{"Biomes":["Meadows"],"ResolvedBiomeMask":1,"InDungeon":false},
          "Container":{"Rolls":{"Min":1,"Max":2},"DropChance":0.75,"Drops":[{"Item":"Wood","Stack":{"Min":2,"Max":5},"Weight":1}]},
          "PickableItem":{"Drop":{"Item":"Stone","Stack":2},"RandomDrops":[]}}
         """),
@@ -28,8 +28,9 @@ internal static partial class Program
         """),
         ("Spawner", "SpawnerConfigurationEntry", """
         {"Prefab":"TestSpawner","RuleId":"spawner-rule","SourcePath":"local.yml","Locations":["Crypt"],
-         "SpawnArea":{"MaxTotalSpawns":7,"Creatures":[{"Creature":"Skeleton","Weight":2,"Fields":{"health":"20"},"Objects":["Wood,0,0,0,1"]}]},
-         "CreatureSpawner":{"Creature":"Skeleton","RespawnTimeMinutes":4,"MaxTotalSpawns":100,"TimeOfDay":{"Values":[]},"Fields":{}}}
+         "Conditions":{"RequiredEnvironments":["Rain"],"InDungeon":true},
+         "SpawnArea":{"MaxTotalSpawns":7,"Creatures":[{"Creature":"Skeleton","Weight":2,"Level":{"Min":1,"Max":3},"Fields":{"health":"20"},"Objects":["Wood,0,0,0,1"]}]},
+         "CreatureSpawner":{"Creature":"Skeleton","RequiredGlobalKey":"start","BlockingGlobalKey":"stop","RespawnTimeMinutes":4,"MaxTotalSpawns":100,"TimeOfDay":{"Values":[]},"Fields":{}}}
         """),
         ("SpawnSystem", "CanonicalSpawnSystemEntry", """
         {"Prefab":"TestWorldSpawn","RuleId":"world-rule","SourcePath":"local.yml","ReferenceOwnerName":"A mod",
@@ -64,12 +65,11 @@ internal static partial class Program
             {
                 using var baseline = new ModContract(baselinePath, gamePath, projectPath, managedPath, ewdPath);
                 Dictionary<string, string> expected = CheckTransportContracts(baseline);
-                foreach (KeyValuePair<string, string> pair in expected)
+                foreach (var domain in expected.GroupBy(pair => pair.Key.Split(':')[0]))
                 {
-                    string domain = pair.Key.Split(':')[0];
-                    if (domain is "SpawnSystem" or "Event" or "Spawner" or "Character" && CheckKnownSchemaUpgrade(current, baseline, domain))
-                        continue;
-                    Check(actual[pair.Key] == pair.Value, $"wire/signature compatibility: {pair.Key}");
+                    if (CheckKnownSchemaUpgrade(current, baseline, domain.Key)) continue;
+                    foreach (var pair in domain)
+                        Check(actual[pair.Key] == pair.Value, $"wire/signature compatibility: {pair.Key}");
                 }
             }
             CheckPayloadLifetime(current);
@@ -83,6 +83,8 @@ internal static partial class Program
             CheckEwdCompatibilityContracts(current);
             CheckOptionalEwdContracts(current);
             CheckCreatureSpawnerLimitContracts(current);
+            CheckConditionYaml(current);
+            CheckSpawnAreaConditions(current);
             CheckDungeonSpawnContracts(current);
             CheckSpawnSystemTimers(current);
             CheckSpawnIntervalPolicies(current);
@@ -96,6 +98,60 @@ internal static partial class Program
         {
             Console.Error.WriteLine(ex);
             return 1;
+        }
+    }
+
+    private static void CheckConditionYaml(ModContract mod)
+    {
+        foreach (var (manager, sample) in new[]
+        {
+            ("ObjectDropManager", "ObjectConditionContent"),
+            ("CharacterDropManager", "CharacterConditionContent"),
+            ("SpawnerManager", "SpawnerConditionContent")
+        })
+        {
+            string content = (string)mod.Type("ExampleContentWriter").GetField(sample, All)!.GetRawConstantValue()!;
+            object parsed = Invoke(mod.Type(manager), null, "ParseConfiguration", content, sample)!;
+            var warnings = (List<string>)Property(parsed, "Warnings")!;
+            Check(((IList)Property(parsed, "Configuration")!).Count > 0 && warnings.Count == 0,
+                $"{sample}: sample must parse without skips; {string.Join("; ", warnings)}");
+        }
+
+        string[] removed =
+        {
+            "level: 2~3", "altitude: 1~10", "distanceFromCenter: 0~500", "inForest: false", "insidePlayerBase: true", "level: null",
+            "requiredGlobalKeys: [start]", "forbiddenGlobalKeys: [stop]", "requiredGlobalKeys: null",
+            "forbiddenGlobalKeys: stop", "requiredGlobalKeys: [], forbiddenGlobalKeys: [stop]"
+        };
+        foreach (var (manager, payload) in new[]
+        {
+            ("ObjectDropManager", "container: { drops: [] }"),
+            ("CharacterDropManager", "characterDrop: { drops: [{ item: Wood, levelMultiplier: true }] }"),
+            ("SpawnerManager", "spawnArea: { spawnInterval: 30 }"),
+            ("SpawnerManager", "creatureSpawner: { creature: Wolf, level: 2~3, allowInsidePlayerBase: true, requiredGlobalKey: start, blockingGlobalKey: stop }")
+        })
+        {
+            string Row(string prefab, string condition) => $"- prefab: {prefab}\n  conditions: {{ {condition} }}\n  {payload}\n";
+            string yaml = Row("Empty", "requiredGlobalKeys: [], forbiddenGlobalKeys: []") +
+                string.Concat(removed.Select(key => Row("Invalid", key))) +
+                Row("Valid", "inDungeon: false, requiredGlobalKeys: [], forbiddenGlobalKeys: []");
+            object parsed = Invoke(mod.Type(manager), null, "ParseConfiguration", yaml, "rules.yml")!;
+            var entries = (IList)Property(parsed, "Configuration")!;
+            var warnings = (List<string>)Property(parsed, "Warnings")!;
+            Check(entries.Count == 2 && Property(entries[0]!, "Prefab") is "Empty" &&
+                  Property(entries[1]!, "Prefab") is "Valid" && Property(Property(entries[1]!, "Conditions")!, "InDungeon") is false,
+                $"{manager}: removed conditions must skip only their own entries; {string.Join("; ", warnings)}");
+            Check(warnings.Count == removed.Length && removed.Zip(warnings).All(pair =>
+                    pair.Second.Contains(pair.First.Split(", ")[^1].Split(':')[0], StringComparison.OrdinalIgnoreCase)),
+                $"{manager}: identify each unsupported key in the warning; {string.Join("; ", warnings)}");
+            if (payload.StartsWith("creatureSpawner:", StringComparison.Ordinal))
+            {
+                object spawner = Property(entries[1]!, "CreatureSpawner")!;
+                Check(Property(spawner, "AllowInsidePlayerBase") is true && Property(Property(spawner, "Level")!, "Max") is 3,
+                    "Spawner: runtime level and player-base fields remain valid");
+                Check(Property(spawner, "RequiredGlobalKey") is "start" && Property(spawner, "BlockingGlobalKey") is "stop",
+                    "Spawner: native CreatureSpawner key gates remain valid");
+            }
         }
     }
 

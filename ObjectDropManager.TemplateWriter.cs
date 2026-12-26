@@ -22,17 +22,11 @@ internal static partial class ObjectDropManager
         AppendTemplateLine(builder, 0, "- prefab: goblin_totempole");
         AppendTemplateLine(builder, 1, "enabled: true");
         AppendTemplateLine(builder, 1, "conditions: # If these conditions fail, this entry is ignored # Vanilla rows are used only when no custom drop-table entry for that component matches");
-        AppendTemplateLine(builder, 2, "altitude: null # ex) -1000~1000 # Range in world-height meters");
-        AppendTemplateLine(builder, 2, "distanceFromCenter: null # ex) 0~10000 # Range in meters from the world center");
         AppendTemplateLine(builder, 2, "biomes: [] # ex) [BlackForest, Mistlands] # Allowed biomes # EWD custom biome names also work when EWD is installed");
         AppendTemplateLine(builder, 2, "locations: [] # ex) [Hildir_camp] # Allowed location prefab names");
         AppendTemplateLine(builder, 2, "timeOfDay: null # ex) [night] # [day, night]");
         AppendTemplateLine(builder, 2, "requiredEnvironments: [] # ex) [Rain] # Allowed environment names");
-        AppendTemplateLine(builder, 2, "requiredGlobalKeys: [] # ex) [defeated_gdking] # Required global keys");
-        AppendTemplateLine(builder, 2, "forbiddenGlobalKeys: [] # ex) [nomap] # Forbidden global keys");
-        AppendTemplateLine(builder, 2, "inForest: null # ex) true = forest only # false = outside forest only # null or no field allows both");
         AppendTemplateLine(builder, 2, "inDungeon: null # ex) true = dungeon only # false = overworld only # null or no field allows both");
-        AppendTemplateLine(builder, 2, "insidePlayerBase: null # ex) true = near player base only # false = away from player base only # null or no field allows both");
         AppendTemplateLine(builder, 1, "dropOnDestroyed:");
         AppendTemplateLine(builder, 2, "rolls: 1~1 # ex) 1~3 # Range of successful rolls from this table");
         AppendTemplateLine(builder, 2, "dropChance: 1 # Chance from 0 to 1 that this table rolls at all");

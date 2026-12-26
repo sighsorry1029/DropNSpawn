@@ -14,27 +14,14 @@ internal static partial class ConfigurationEntryCloneSupport
 
         return new ConditionsDefinition
         {
-            Level = CloneIntRange(source.Level),
-            Altitude = CloneFloatRange(source.Altitude),
-            MinLevel = source.MinLevel,
-            MaxLevel = source.MaxLevel,
-            MinAltitude = source.MinAltitude,
-            MaxAltitude = source.MaxAltitude,
-            DistanceFromCenter = CloneFloatRange(source.DistanceFromCenter),
-            MinDistanceFromCenter = source.MinDistanceFromCenter,
-            MaxDistanceFromCenter = source.MaxDistanceFromCenter,
             Biomes = CloneStringList(source.Biomes),
             ResolvedBiomeMask = source.ResolvedBiomeMask,
             Locations = CloneStringList(source.Locations),
             TimeOfDay = CloneTimeOfDay(source.TimeOfDay),
             RequiredEnvironments = CloneStringList(source.RequiredEnvironments),
-            RequiredGlobalKeys = CloneStringList(source.RequiredGlobalKeys),
-            ForbiddenGlobalKeys = CloneStringList(source.ForbiddenGlobalKeys),
             States = CloneStringList(source.States),
             Factions = CloneStringList(source.Factions),
-            InForest = source.InForest,
-            InDungeon = source.InDungeon,
-            InsidePlayerBase = source.InsidePlayerBase
+            InDungeon = source.InDungeon
         };
     }
 

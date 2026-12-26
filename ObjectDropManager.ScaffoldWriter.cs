@@ -210,17 +210,11 @@ internal static partial class ObjectDropManager
     private static void AppendScaffoldConditionsBlock(StringBuilder builder, int indent)
     {
         AppendScaffoldLine(builder, indent, "conditions:");
-        AppendScaffoldLine(builder, indent + 1, "altitude: null");
-        AppendScaffoldLine(builder, indent + 1, "distanceFromCenter: null");
         AppendScaffoldLine(builder, indent + 1, "biomes: []");
         AppendScaffoldLine(builder, indent + 1, "locations: []");
         AppendScaffoldLine(builder, indent + 1, "timeOfDay: null");
         AppendScaffoldLine(builder, indent + 1, "requiredEnvironments: []");
-        AppendScaffoldLine(builder, indent + 1, "requiredGlobalKeys: []");
-        AppendScaffoldLine(builder, indent + 1, "forbiddenGlobalKeys: []");
-        AppendScaffoldLine(builder, indent + 1, "inForest: null");
         AppendScaffoldLine(builder, indent + 1, "inDungeon: null");
-        AppendScaffoldLine(builder, indent + 1, "insidePlayerBase: null");
     }
 
     private static void AppendScaffoldStringLine(StringBuilder builder, int indent, string key, string? value)

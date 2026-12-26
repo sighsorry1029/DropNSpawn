@@ -422,8 +422,8 @@
         <Reference Include="UnityEngine.XRModule">
           <HintPath>..\..\..\..\Program Files (x86)\Steam\steamapps\common\Valheim\valheim_Data\Managed\UnityEngine.XRModule.dll</HintPath>
         </Reference>
-        <Reference Include="YamlDotNet" Condition="Exists('$(NuGetPackageRoot)yamldotnet\16.3.0\lib\net47\YamlDotNet.dll')">
-            <HintPath>$(NuGetPackageRoot)yamldotnet\16.3.0\lib\net47\YamlDotNet.dll</HintPath>
+        <Reference Include="YamlDotNet">
+            <HintPath>$(PkgYamlDotNet)\lib\net47\YamlDotNet.dll</HintPath>
             <Private>true</Private>
         </Reference>
         <Reference Include="ServerSync">
@@ -643,7 +643,7 @@
           <PrivateAssets>all</PrivateAssets>
           <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="YamlDotNet" Version="16.3.0" />
+        <PackageReference Include="YamlDotNet" Version="18.1.2" GeneratePathProperty="true" />
     </ItemGroup>
     <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
     <PropertyGroup>

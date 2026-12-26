@@ -409,8 +409,7 @@ internal static class ExpandWorldDataCompatibility
             Add(manager, domain == "Spawn" ? "ApplySpawnData" : "ApplyTiming", typeof(void),
                 HarmonyPatchType.Prefix, nameof(SkipOwnedDomain), domain == "Spawn" ? typeof(SpawnSystem) : typeof(RandEventSystem));
         }
-        Add(RequireType(assembly, "ExpandWorldData.Api"), "GetCurrentRandomEvent", typeof(RandomEvent),
-            HarmonyPatchType.Transpiler, nameof(DisableOwnedFeatures), typeof(Vector3));
+        result.Add((RequireEventLookup(assembly), HarmonyPatchType.Prefix, nameof(QueryCurrentRandomEvent)));
 
         Type data = RequireType(assembly, "ExpandWorld.Spawn.Data");
         Type loader = RequireType(assembly, "ExpandWorld.Spawn.Loader");
@@ -476,6 +475,38 @@ internal static class ExpandWorldDataCompatibility
     }
 
     private static bool SkipOwnedDomain() => false;
+
+    private static MethodInfo RequireEventLookup(Assembly assembly)
+    {
+        // The API selects EWD's nearest event or the native current event. Older
+        // builds also test DataEvents first. Validate the common branch before
+        // changing ownership, even when Harmony wrapper generation is deferred.
+        MethodInfo api = RequireMethod(RequireType(assembly, "ExpandWorldData.Api"),
+            "GetCurrentRandomEvent", typeof(RandomEvent), typeof(Vector3));
+        MethodInfo multiple = RequireMethod(RequireType(assembly, "ExpandWorldData.Configuration"),
+            "get_MultipleEvents", typeof(bool));
+        var code = PatchProcessor.GetOriginalInstructions(api);
+        int gate = code.FindIndex(i => i.Calls(multiple));
+        if (gate >= 0 && gate + 2 < code.Count &&
+            (code[gate + 1].opcode == OpCodes.Brfalse || code[gate + 1].opcode == OpCodes.Brfalse_S) &&
+            code[gate + 1].operand is Label fallback &&
+            code[gate + 2].opcode == OpCodes.Ldsfld && code[gate + 2].operand is FieldInfo events &&
+            events.Name == "Events" && events.DeclaringType == FindType(assembly, "ExpandWorld.Event.MultipleEvents"))
+        {
+            int native = code.FindIndex(gate + 3, i => i.labels.Contains(fallback));
+            if (native >= 0 && code[native].Calls(AccessTools.PropertyGetter(typeof(RandEventSystem), "instance")) &&
+                code.Skip(native + 1).Any(i => i.Calls(AccessTools.Method(typeof(RandEventSystem),
+                    nameof(RandEventSystem.GetCurrentRandomEvent), Type.EmptyTypes))))
+                return api;
+        }
+        throw new InvalidOperationException("EWD Api.GetCurrentRandomEvent no longer selects between MultipleEvents and RandEventSystem; refusing event handoff.");
+    }
+
+    private static bool QueryCurrentRandomEvent(Vector3 __0, ref RandomEvent? __result)
+    {
+        __result = EventManager.GetCurrentRandomEventAt(__0);
+        return false;
+    }
 
     private static void DisableOwnedPatch(ref bool __1, Type __4, string __5)
     {

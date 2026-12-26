@@ -179,6 +179,11 @@ internal static partial class Program
                 }
                 transpilers++;
             }
+            else if (target.DeclaringType?.FullName == "ExpandWorldData.Api" && target.Name == "GetCurrentRandomEvent")
+            {
+                Check(kind == HarmonyPatchType.Prefix && callback == "QueryCurrentRandomEvent",
+                    "EWD event query has its own handler, independent of the old data switches");
+            }
             else if (callback == "DisableOwnedPatch")
             {
                 foreach (string typeName in new[] { "ExpandWorld.Spawn.SpawnManager", "ExpandWorld.Event.EventManager", "ExpandWorld.Drops.DropManager", "ExpandWorldData.AltBiomeManager", "Data.DataHelper" })
@@ -195,7 +200,7 @@ internal static partial class Program
             else if (kind == HarmonyPatchType.Prefix)
                 Check(!(bool)Invoke(compat, null, callback)!, "EWD owned entrypoint skipped: " + target.DeclaringType!.FullName + "." + target.Name);
         }
-        Check(transpilers == (syncedManagers ? 2 : 4), "EWD ownership, event API and drop conversion are covered");
+        Check(transpilers == (syncedManagers ? 1 : 3), "EWD legacy gates and drop conversion are covered");
         if (requirementsApi)
         {
             foreach ((string typeName, string method, bool allowed) in new[]
@@ -411,6 +416,29 @@ internal static partial class Program
             }
             if (expectedPatches > 0)
             {
+                // Keep every getter and the public signature but invert the branch.
+                // An API that merely mentions MultipleEvents is not sufficient.
+                using (var module = Mono.Cecil.ModuleDefinition.ReadModule(ewd.Location))
+                {
+                    var api = module.GetType("ExpandWorldData.Api").Methods.Single(m => m.Name == "GetCurrentRandomEvent");
+                    var branch = api.Body.Instructions.Single(i => i.Operand is Mono.Cecil.MethodReference call &&
+                        call.Name == "get_MultipleEvents").Next;
+                    branch.OpCode = Mono.Cecil.Cil.OpCodes.Brtrue;
+                    module.Write(path);
+                }
+                using (var inverted = new ModContract(mod.Assembly.Location, Path.GetDirectoryName(Path.GetDirectoryName(mod.SearchPaths[1]))!,
+                    Directory.GetCurrentDirectory(), mod.SearchPaths[0], path, ewdFromMemory: true))
+                {
+                    try
+                    {
+                        Invoke(inverted.Type("ExpandWorldDataCompatibility"), null, "GetPatchPlan", inverted.LoadGameAssembly("ExpandWorldData"));
+                        throw new InvalidOperationException("Changed EWD event query was accepted");
+                    }
+                    catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
+                    {
+                        Check(ex.InnerException.Message.Contains("GetCurrentRandomEvent"), "EWD event branch rejected before ownership changes");
+                    }
+                }
                 using (var module = Mono.Cecil.ModuleDefinition.ReadModule(ewd.Location))
                 {
                     var patcher = module.GetType("ExpandWorld.Spawn.Patcher") ?? module.GetType("ExpandWorldData.Spawn.Patcher");

@@ -877,6 +877,17 @@ internal static class EventManager
         GameAccess.SetActiveEvent(eventSystem, null, false);
     }
 
+    internal static RandomEvent? GetCurrentRandomEventAt(Vector3 position)
+    {
+        RandEventSystem system = RandEventSystem.instance;
+        if (system == null) return null;
+        // Only the authority has the full list. A remote peer knows the event
+        // it was sent; a dedicated server has no local player to select one.
+        return PluginSettingsFacade.IsMultipleEventsEnabled() && IsEventServer()
+            ? FindNearestMultipleEvent(position)
+            : system.GetCurrentRandomEvent();
+    }
+
     private static RandomEvent? FindNearestMultipleEvent(Vector3 position)
     {
         RandomEvent? nearestEvent = null;

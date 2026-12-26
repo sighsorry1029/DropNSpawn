@@ -126,142 +126,16 @@ internal static partial class SpawnerManager
         SpawnerRuntimeConfigurationSnapshot runtimeConfigurationSnapshot,
         bool forSpawnArea)
     {
-        MatchingEntryCache matches = new()
+        var configuredPrefabs = forSpawnArea
+            ? runtimeConfigurationSnapshot.ConfiguredSpawnAreaPrefabs
+            : runtimeConfigurationSnapshot.ConfiguredCreatureSpawnerPrefabs;
+        if (gameObject == null || string.IsNullOrWhiteSpace(configPrefabName) || !configuredPrefabs.Contains(configPrefabName) ||
+            !runtimeConfigurationSnapshot.PlansByPrefab.TryGetValue(configPrefabName, out CompiledSpawnerPrefabPlan? prefabPlan))
         {
-            ConfigPrefabName = configPrefabName
-        };
-
-        if (gameObject == null || string.IsNullOrWhiteSpace(configPrefabName))
-        {
-            return matches;
-        }
-
-        if (forSpawnArea)
-        {
-            if (!runtimeConfigurationSnapshot.ConfiguredSpawnAreaPrefabs.Contains(configPrefabName))
-            {
-                return matches;
-            }
-        }
-        else if (!runtimeConfigurationSnapshot.ConfiguredCreatureSpawnerPrefabs.Contains(configPrefabName))
-        {
-            return matches;
-        }
-
-        if (!runtimeConfigurationSnapshot.PlansByPrefab.TryGetValue(configPrefabName, out CompiledSpawnerPrefabPlan? prefabPlan))
-        {
-            return matches;
+            return new MatchingEntryCache(new SharedMatchingEntryTemplate { ConfigPrefabName = configPrefabName });
         }
 
         List<SpawnerRuntimeEntry> entries = forSpawnArea ? prefabPlan.SpawnAreaEntries : prefabPlan.CreatureSpawnerEntries;
-        if (entries.Count == 0)
-        {
-            return matches;
-        }
-
-        bool requiresLocationSelector = entries.Any(HasLocationSelector);
-        string resolvedLocationPrefab = "";
-        bool hasResolvedLocation = !requiresLocationSelector || TryGetLiveLocationContextForSelector(gameObject, out resolvedLocationPrefab);
-        matches.UsesLocationSelector = requiresLocationSelector;
-        matches.ResolvedLocationKey = requiresLocationSelector
-            ? NormalizeSelectorLocationCacheKey(hasResolvedLocation ? resolvedLocationPrefab : null)
-            : "";
-        CaptureRecordedLocationProvenanceEpoch(gameObject, matches);
-
-        if (TryGetSharedMatchingEntryTemplate(
-                gameObject,
-                configPrefabName,
-                entries,
-                forSpawnArea,
-                hasResolvedLocation,
-                hasResolvedLocation ? resolvedLocationPrefab : null,
-                out SharedMatchingEntryTemplate? sharedTemplate))
-        {
-            MatchingEntryCache sharedCache = new();
-            sharedCache.UseSharedTemplate(sharedTemplate!);
-            CaptureRecordedLocationProvenanceEpoch(gameObject, sharedCache);
-            return sharedCache;
-        }
-
-        foreach (SpawnerRuntimeEntry candidate in entries)
-        {
-            if (!TryGetLocationMatchSpecificity(
-                    gameObject,
-                    candidate.Locations,
-                    hasResolvedLocation,
-                    hasResolvedLocation ? resolvedLocationPrefab : null,
-                    out _))
-            {
-                continue;
-            }
-
-            if (HasRuntimeEntryConditions(candidate) &&
-                !DropConditionEvaluator.AreStaticConditionsSatisfied(gameObject, candidate.Conditions, hasResolvedLocation ? resolvedLocationPrefab : null))
-            {
-                continue;
-            }
-
-            matches.MutableEntries.Add(candidate);
-            if (candidate.RuntimeReconcile)
-            {
-                matches.MutableRuntimeEntries.Add(candidate);
-                AccumulateRuntimeConditionUsage(matches, candidate.Conditions);
-            }
-        }
-
-        return matches;
-    }
-
-    private static bool TryGetSharedMatchingEntryTemplate(
-        GameObject gameObject,
-        string configPrefabName,
-        List<SpawnerRuntimeEntry> entries,
-        bool forSpawnArea,
-        bool hasResolvedLocation,
-        string? resolvedLocationPrefab,
-        out SharedMatchingEntryTemplate? sharedTemplate)
-    {
-        sharedTemplate = null;
-        if (!TryBuildSharedMatchingEntryTemplateKey(
-                gameObject,
-                configPrefabName,
-                entries,
-                forSpawnArea,
-                hasResolvedLocation,
-                resolvedLocationPrefab,
-                out StaticSelectorContextSnapshot contextSnapshot,
-                out string? cacheKey,
-                out string resolvedLocationKey))
-        {
-            return false;
-        }
-
-        if (SelectorCacheStore.TryGetSharedMatchingEntryTemplate(cacheKey, out sharedTemplate))
-        {
-            return true;
-        }
-
-        sharedTemplate = BuildSharedMatchingEntryTemplate(gameObject, configPrefabName, entries, hasResolvedLocation, resolvedLocationPrefab, resolvedLocationKey, contextSnapshot);
-        SelectorCacheStore.SetSharedMatchingEntryTemplate(cacheKey, sharedTemplate);
-        return true;
-    }
-
-    private static bool TryBuildSharedMatchingEntryTemplateKey(
-        GameObject gameObject,
-        string configPrefabName,
-        List<SpawnerRuntimeEntry> entries,
-        bool forSpawnArea,
-        bool hasResolvedLocation,
-        string? resolvedLocationPrefab,
-        out StaticSelectorContextSnapshot contextSnapshot,
-        out string cacheKey,
-        out string resolvedLocationKey)
-    {
-        contextSnapshot = null!;
-        cacheKey = "";
-        resolvedLocationKey = hasResolvedLocation
-            ? NormalizeSelectorLocationCacheKey(resolvedLocationPrefab)
-            : UnresolvedSelectorLocationCacheKey;
         bool usesSelector = false;
         bool usesConditionLocation = false;
         bool usesBiome = false;
@@ -269,19 +143,19 @@ internal static partial class SpawnerManager
 
         foreach (SpawnerRuntimeEntry entry in entries)
         {
-            ConditionsDefinition? conditions = entry.Conditions;
-            if (!CanUseSharedMatchingEntryTemplate(conditions))
-            {
-                return false;
-            }
-
             usesSelector |= HasLocationSelector(entry);
-            usesConditionLocation |= conditions?.Locations?.Any(name => !string.IsNullOrWhiteSpace(name)) == true;
-            usesBiome |= conditions?.ResolvedBiomeMask.HasValue == true || conditions?.Biomes?.Any(name => !string.IsNullOrWhiteSpace(name)) == true;
+            ConditionsDefinition? conditions = entry.Conditions;
+            usesConditionLocation |= DropConditionEvaluator.HasAnyValues(conditions?.Locations);
+            usesBiome |= conditions?.ResolvedBiomeMask.HasValue == true || DropConditionEvaluator.HasAnyValues(conditions?.Biomes);
             usesInDungeon |= conditions?.InDungeon.HasValue == true;
         }
 
-        contextSnapshot = GetOrBuildStaticSelectorContextSnapshot(
+        string resolvedLocationPrefab = "";
+        bool hasResolvedLocation = !usesSelector || TryGetLiveLocationContextForSelector(gameObject, out resolvedLocationPrefab);
+        string resolvedLocationKey = hasResolvedLocation
+            ? NormalizeSelectorLocationCacheKey(resolvedLocationPrefab)
+            : UnresolvedSelectorLocationCacheKey;
+        StaticSelectorContextSnapshot contextSnapshot = GetOrBuildStaticSelectorContextSnapshot(
             gameObject,
             usesSelector,
             usesConditionLocation,
@@ -304,35 +178,33 @@ internal static partial class SpawnerManager
         if (usesBiome)
         {
             builder.Append("|biome:");
-            builder.Append((int)contextSnapshot.Biome);
+            builder.Append((int)contextSnapshot.Biome!.Value);
         }
 
         if (usesInDungeon)
         {
             builder.Append("|dungeon:");
-            builder.Append(contextSnapshot.InDungeon ? '1' : '0');
+            builder.Append(contextSnapshot.InDungeon!.Value ? '1' : '0');
         }
 
-        cacheKey = builder.ToString();
-        return true;
-    }
+        string cacheKey = builder.ToString();
+        if (!SelectorCacheStore.TryGetSharedMatchingEntryTemplate(cacheKey, out var template))
+        {
+            template = BuildSharedMatchingEntryTemplate(gameObject, configPrefabName, entries, usesSelector, hasResolvedLocation,
+                resolvedLocationPrefab, resolvedLocationKey, contextSnapshot);
+            SelectorCacheStore.SetSharedMatchingEntryTemplate(cacheKey, template);
+        }
 
-    private static bool CanUseSharedMatchingEntryTemplate(ConditionsDefinition? conditions)
-    {
-        return conditions == null ||
-               (!conditions.InForest.HasValue &&
-                conditions.DistanceFromCenter?.HasValues() != true &&
-                !conditions.MinDistanceFromCenter.HasValue &&
-                !conditions.MaxDistanceFromCenter.HasValue &&
-                conditions.Altitude?.HasValues() != true &&
-                !conditions.MinAltitude.HasValue &&
-                !conditions.MaxAltitude.HasValue);
+        MatchingEntryCache matches = new(template);
+        CaptureRecordedLocationProvenanceEpoch(gameObject, matches);
+        return matches;
     }
 
     private static SharedMatchingEntryTemplate BuildSharedMatchingEntryTemplate(
         GameObject gameObject,
         string configPrefabName,
         List<SpawnerRuntimeEntry> entries,
+        bool usesSelector,
         bool hasResolvedLocation,
         string? resolvedLocationPrefab,
         string resolvedLocationKey,
@@ -341,7 +213,7 @@ internal static partial class SpawnerManager
         SharedMatchingEntryTemplate template = new()
         {
             ConfigPrefabName = configPrefabName,
-            UsesLocationSelector = entries.Any(HasLocationSelector),
+            UsesLocationSelector = usesSelector,
             ResolvedLocationKey = resolvedLocationKey
         };
 
@@ -357,8 +229,7 @@ internal static partial class SpawnerManager
                 continue;
             }
 
-            if (HasRuntimeEntryConditions(candidate) &&
-                !DropConditionEvaluator.AreStaticConditionsSatisfied(gameObject, candidate.Conditions, contextSnapshot.ConditionLocationName))
+            if (!DropConditionEvaluator.AreStaticConditionsSatisfied(gameObject, candidate.Conditions, contextSnapshot.ConditionLocationName))
             {
                 continue;
             }
@@ -367,10 +238,9 @@ internal static partial class SpawnerManager
             if (candidate.RuntimeReconcile)
             {
                 template.RuntimeEntries.Add(candidate);
-                AccumulateRuntimeConditionUsage(template.RuntimeRequiredGlobalKeys, template.RuntimeForbiddenGlobalKeys, candidate.Conditions, out bool usesTimeOfDay, out bool usesRequiredEnvironments, out bool usesInsidePlayerBase);
-                template.UsesTimeOfDay |= usesTimeOfDay;
-                template.UsesRequiredEnvironments |= usesRequiredEnvironments;
-                template.UsesInsidePlayerBase |= usesInsidePlayerBase;
+                if (candidate.Conditions is not { } conditions) continue;
+                template.UsesTimeOfDay |= conditions.TimeOfDay != null;
+                template.UsesRequiredEnvironments |= DropConditionEvaluator.HasAnyValues(conditions.RequiredEnvironments);
             }
         }
 
@@ -386,38 +256,27 @@ internal static partial class SpawnerManager
         bool hasResolvedLocation)
     {
         bool usesLocationFields = usesSelector || usesConditionLocation;
-        if (SelectorCacheStore.TryGetReusableStaticSelectorContext(gameObject, usesLocationFields, out StaticSelectorContextSnapshot cachedSnapshot))
+        bool reused = SelectorCacheStore.TryGetReusableStaticSelectorContext(gameObject, usesLocationFields, out var snapshot);
+        if (!reused)
         {
-            return cachedSnapshot;
+            snapshot = new StaticSelectorContextSnapshot { Position = gameObject.transform.position };
+            if (usesSelector && !hasResolvedLocation)
+            {
+                _ = TryGetLiveLocationContextForSelector(gameObject, out _);
+            }
         }
 
-        Vector3 position = gameObject.transform.position;
-        StaticSelectorContextSnapshot snapshot = new()
-        {
-            Position = position
-        };
-
-        if (usesSelector && !hasResolvedLocation)
-        {
-            _ = TryGetLiveLocationContextForSelector(gameObject, out _);
-        }
-
-        if (usesConditionLocation)
+        // SpawnArea and CreatureSpawner on one object can request different conditions.
+        if (usesConditionLocation && snapshot.ConditionLocationName == null)
         {
             snapshot.ConditionLocationName = TryGetResolvedLocationNameForConditions(gameObject, out string conditionLocationName)
                 ? conditionLocationName
                 : "";
         }
 
-        if (usesBiome)
-        {
-            snapshot.Biome = WorldGenerator.instance?.GetBiome(position) ?? Heightmap.FindBiome(position);
-        }
-
-        if (usesInDungeon)
-        {
-            snapshot.InDungeon = Character.InInterior(position);
-        }
+        if (usesBiome) snapshot.Biome ??= WorldGenerator.instance?.GetBiome(snapshot.Position) ?? Heightmap.FindBiome(snapshot.Position);
+        if (usesInDungeon) snapshot.InDungeon ??= Character.InInterior(snapshot.Position);
+        if (reused) return snapshot;
 
         if (usesLocationFields &&
             TryGetRecordedLocationProvenanceEpoch(gameObject, out int provenanceEpoch))
@@ -437,9 +296,7 @@ internal static partial class SpawnerManager
 
     private static void CaptureRecordedLocationProvenanceEpoch(GameObject gameObject, MatchingEntryCache cache)
     {
-        cache.HasRecordedLocationProvenanceEpoch = false;
-        cache.RecordedLocationProvenanceEpoch = 0;
-        if (gameObject == null || cache == null || !cache.UsesLocationSelector)
+        if (!cache.Template.UsesLocationSelector)
         {
             return;
         }

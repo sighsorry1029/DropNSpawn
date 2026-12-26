@@ -36,15 +36,10 @@ internal static partial class ObjectDropManager
         public bool HasCustomBlock { get; set; }
         public bool UsesTimeOfDay { get; set; }
         public bool UsesRequiredEnvironments { get; set; }
-        public bool UsesInsidePlayerBase { get; set; }
-        public string[] RequiredGlobalKeys { get; set; } = Array.Empty<string>();
-        public string[] ForbiddenGlobalKeys { get; set; } = Array.Empty<string>();
         public int LastRuntimeSignature { get; set; } = int.MinValue;
         public bool HasCachedResolution { get; set; }
         public bool LastHasOverride { get; set; }
         public DropTable? LastResolvedDropTable { get; set; }
-        public float LastInsidePlayerBaseSampleTime { get; set; } = float.NegativeInfinity;
-        public bool IsInsidePlayerBase { get; set; }
 
         public void Reset(int epoch, string prefabName, DropTable? snapshotTable)
         {
@@ -56,15 +51,10 @@ internal static partial class ObjectDropManager
             HasCustomBlock = false;
             UsesTimeOfDay = false;
             UsesRequiredEnvironments = false;
-            UsesInsidePlayerBase = false;
-            RequiredGlobalKeys = Array.Empty<string>();
-            ForbiddenGlobalKeys = Array.Empty<string>();
             LastRuntimeSignature = int.MinValue;
             HasCachedResolution = false;
             LastHasOverride = false;
             LastResolvedDropTable = null;
-            LastInsidePlayerBaseSampleTime = float.NegativeInfinity;
-            IsInsidePlayerBase = false;
         }
     }
 
@@ -73,7 +63,6 @@ internal static partial class ObjectDropManager
         public int Frame { get; set; }
         public int TimeOfDayPhaseMarker { get; set; }
         public string EnvironmentName { get; set; } = "";
-        public Dictionary<string, bool> GlobalKeyStates { get; } = new(StringComparer.Ordinal);
     }
 
     private sealed class ObjectLazyRuntimeState
